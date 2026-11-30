@@ -181,6 +181,61 @@ const background = new Map<string, Map<string, number>>();
 /** When a session's last background task ended with its turn already over. */
 const woke = new Map<string, number>();
 
+// What sleep.ts must know before it ends a Claude process, kept beside the turn because the same
+// hooks say it. A restart rebuilds them like the rest: restore() replays the hooks, and the tailer
+// reads each transcript from its start.
+/** When the main thread's turn last ended (Stop, or Claude starting up at the prompt). */
+const turnEnded = new Map<string, number>();
+/** A compaction began and has not finished (Claude Code compacts an idle session on its own). */
+const compacting = new Map<string, number>();
+/** Background work by when it started, never aged out: the 20-minute hold above is about what
+ * the rail says, and a dev server Claude started an hour ago dies with the process all the same.
+ * Only what the current process started counts (sessions.startedAt): a SessionStart is no
+ * boundary, since /clear and /resume fire one inside the same process. */
+const tasks = new Map<string, Map<string, number>>();
+/** Tools that have Claude come back by itself later, which a process that has ended never does. */
+const SELF_WAKING = new Set(["ScheduleWakeup", "CronCreate", "Monitor"]);
+/** When it last called one. */
+const scheduled = new Map<string, number>();
+
+function track(sessionId: string, hookEvent: string, payload: Payload, ts: number): void {
+  if (hookEvent === "SessionStart" && payload.source === "compact") compacting.delete(sessionId);
+  else if (hookEvent === "SessionStart") {
+    turnEnded.set(sessionId, ts);
+    compacting.delete(sessionId);
+  } else if (hookEvent === "PreCompact") compacting.set(sessionId, ts);
+  else if (hookEvent === "Stop" && !payload.stop_hook_active) {
+    turnEnded.set(sessionId, ts);
+    compacting.delete(sessionId);
+  } else if (hookEvent === "UserPromptSubmit") compacting.delete(sessionId);
+  else if (hookEvent === "PreToolUse" && SELF_WAKING.has(payload.tool_name ?? "")) scheduled.set(sessionId, ts);
+}
+
+/** A compaction this old with no end seen is not running any more. */
+const COMPACT_GIVE_UP_MS = 15 * 60_000;
+
+export interface SleepFacts {
+  /** When the turn ended; undefined while one is running or before any hook. */
+  turnEndedAt?: number;
+  compacting: boolean;
+  /** Background work this process started that has not been seen to end. */
+  openTasks: number;
+  /** It called a tool that brings it back on its own (a loop, a cron, a monitor). */
+  scheduled: boolean;
+}
+
+export function sleepFacts(sessionId: string, now = Date.now(), since = sessions.startedAt(sessionId) ?? -Infinity): SleepFacts {
+  let openTasks = 0;
+  for (const started of tasks.get(sessionId)?.values() ?? []) if (started >= since) openTasks++;
+  const c = compacting.get(sessionId);
+  return {
+    turnEndedAt: turns.get(sessionId)?.over ? turnEnded.get(sessionId) : undefined,
+    compacting: c !== undefined && now - c < COMPACT_GIVE_UP_MS,
+    openTasks,
+    scheduled: (scheduled.get(sessionId) ?? -Infinity) >= since,
+  };
+}
+
 export function stats(): Record<string, number> {
   let tasks = 0;
   for (const m of background.values()) tasks += m.size;
@@ -205,6 +260,7 @@ function settle(sessionId: string, now: number): void {
 export function note(sessionId: string, hookEvent: string, payload: unknown, ts = Date.now()): void {
   if (hookEvent === "SessionEnd") return clear(sessionId);
   lastSeen.set(sessionId, ts);
+  track(sessionId, hookEvent, (payload ?? {}) as Payload, ts);
   let next = nextActivity(hookEvent, (payload ?? {}) as Payload, turnOf(sessionId));
   if (next === "working") woke.delete(sessionId);
   if (next === "waiting" && holding(sessionId, ts)) next = "background";
@@ -216,11 +272,16 @@ export function backgroundStarted(sessionId: string, toolUseId: string, ts: numb
   let open = background.get(sessionId);
   if (!open) background.set(sessionId, (open = new Map()));
   open.set(toolUseId, ts);
+  let all = tasks.get(sessionId);
+  if (!all) tasks.set(sessionId, (all = new Map()));
+  all.set(toolUseId, ts);
   settle(sessionId, Date.now());
 }
 
 /** The transcript carries that work's <task-notification>: it finished, failed or was killed. */
 export function backgroundEnded(sessionId: string, toolUseId: string, ts: number): void {
+  const all = tasks.get(sessionId);
+  if (all?.delete(toolUseId) && !all.size) tasks.delete(sessionId);
   const open = background.get(sessionId);
   if (!open?.delete(toolUseId)) return;
   if (!open.size) background.delete(sessionId);
@@ -246,6 +307,10 @@ export function clear(sessionId: string): void {
   turns.delete(sessionId);
   background.delete(sessionId);
   woke.delete(sessionId);
+  turnEnded.delete(sessionId);
+  compacting.delete(sessionId);
+  tasks.delete(sessionId);
+  scheduled.delete(sessionId);
   sessions.setActivity(sessionId, undefined);
 }
 
@@ -273,7 +338,8 @@ export function age(now = Date.now()): void {
  */
 export function restore(now = Date.now()): void {
   for (const s of sessions.list()) {
-    if (s.status !== "running" || s.activity) continue;
+    // An asleep session has no turn to rebuild: its last hooks are from the process that ended.
+    if (s.status !== "running" || s.activity || s.asleepSince) continue;
     for (const e of db.listEvents({ sessionId: s.id, limit: RESTORE_EVENTS }).reverse()) {
       if (e.kind === "hook" && e.hookEvent) note(s.id, e.hookEvent, e.payload, e.ts);
     }

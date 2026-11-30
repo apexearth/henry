@@ -181,6 +181,8 @@ if (!(db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).some((
   if (!cols.has("coordinator")) db.exec("ALTER TABLE sessions ADD COLUMN coordinator INTEGER");
   // Set when you end a running session through Henry: a session you closed is not brought back.
   if (!cols.has("closed_at")) db.exec("ALTER TABLE sessions ADD COLUMN closed_at INTEGER");
+  // Set while the session is asleep (sleep.ts): running, but with no process behind it.
+  if (!cols.has("asleep_since")) db.exec("ALTER TABLE sessions ADD COLUMN asleep_since INTEGER");
 }
 db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
@@ -214,6 +216,7 @@ interface SessionRow {
   last_seen_at: number | null;
   topic_id: string | null;
   coordinator: number | null;
+  asleep_since: number | null;
 }
 
 function rowToSession(r: SessionRow): Session {
@@ -232,6 +235,7 @@ function rowToSession(r: SessionRow): Session {
   if (r.last_seen_at != null) s.lastSeenAt = r.last_seen_at;
   if (r.topic_id) s.topicId = r.topic_id;
   if (r.coordinator === 1) s.coordinator = true;
+  if (r.asleep_since != null) s.asleepSince = r.asleep_since;
   return s;
 }
 
@@ -277,6 +281,7 @@ const sessionColumns: Record<string, string> = {
   lastSeenAt: "last_seen_at",
   topicId: "topic_id",
   coordinator: "coordinator",
+  asleepSince: "asleep_since",
 };
 
 export function updateSession(id: string, patch: Partial<Session>): void {

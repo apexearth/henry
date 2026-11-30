@@ -5,9 +5,11 @@
 //   "update" (session)                 - created / changed / exited
 //   "data"   (sessionId, data: string) - live PTY output
 //   "exit"   (sessionId, exitCode)
+//   "want"   (sessionId)               - an asleep session was typed into or sent something
 import { EventEmitter } from "node:events";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { Session, SessionKind } from "@henry/shared";
 import * as attention from "./attention";
 import { boundPort, config, henryDir } from "./config";
@@ -16,7 +18,7 @@ import { syncLaunchMcp, writeLaunchBin, writeLaunchSettings } from "./installer"
 import { defaultShell, expandTilde, prependPath, programName, redrawByShrink, resolveClaude, spawnSpec, windowsBuild } from "./platform";
 import { screens } from "./screen";
 import { SessiondClient, type SessionSummary } from "./sessiond-client";
-import { Typist } from "./typing";
+import { isHumanInput, Typist } from "./typing";
 
 export interface CreateOptions {
   cwd: string;
@@ -45,6 +47,12 @@ interface Live {
   /** Set when sessiond does not hold this session (external, or restored from the DB): the
    * whole "scrollback" is this note. Undefined means ask sessiond. */
   local?: string;
+  /** Going to sleep: its process is being ended, and this is the screen it will keep. */
+  sleeping?: string;
+  /** When its current process was spawned (sessiond's record after a daemon restart). */
+  startedAt?: number;
+  /** The size windows last asked for, kept while asleep so a wake starts at it. */
+  size?: { cols: number; rows: number };
 }
 
 export interface SessionEvents {
@@ -53,12 +61,18 @@ export interface SessionEvents {
   exit: [sessionId: string, exitCode: number];
   /** Sessions sessiond lost while this daemon was attached (it died and a new one started). */
   lost: [sessions: Session[]];
+  want: [sessionId: string];
+  /** Its process has ended and it is asleep. */
+  slept: [sessionId: string];
 }
 
 /** What a session brought back takes from its topic (topics.inherit), and whether Claude resumes. */
 export interface Respawn extends Pick<CreateOptions, "topicId" | "coordinator" | "extraArgs"> {
   /** A conversation is on disk to resume; otherwise Claude starts fresh under the same id. */
   resume: boolean;
+  /** Waking it (sleep.ts): only if it is still asleep once sessiond answers, since closing it
+   * meanwhile must not bring it back. */
+  wake?: boolean;
 }
 
 /** How often the daemon notes it is alive, so a restart can tell what ended as the machine went down. */
@@ -81,6 +95,30 @@ function endedOnPurpose(s: Session): boolean {
   const end = db.listEvents({ sessionId: s.id, limit: 10 }).find((e) => e.hookEvent === "SessionEnd");
   const reason = (end?.payload as { reason?: string } | undefined)?.reason;
   return reason === "prompt_input_exit" || reason === "logout";
+}
+
+// ---- an asleep session's screen ----
+// What the window showed when its process ended, kept on disk so a daemon restart still has it.
+// The modes that make a window report on its own (mouse tracking, focus) are switched off after
+// it: a scroll or a click on a saved screen must not read as someone typing, which wakes it.
+const asleepDir = () => join(henryDir, "asleep");
+const screenFile = (id: string) => join(asleepDir(), `${id}.ans`);
+const QUIET_MODES = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l";
+/** Typed into an asleep session before Claude is back: kept to this much, newest last. */
+const PENDING_MAX = 16_384;
+
+function asleepScreen(screen: string, at: number): string {
+  const when = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // RIS first: windows attached when it falls asleep get this as live output, over what they show.
+  return `\x1bc${screen}${QUIET_MODES}\r\n\x1b[2m[henry] asleep since ${when}, its Claude process ended to free memory; type to wake it\x1b[0m`;
+}
+
+function loadScreen(id: string, at: number): string {
+  try {
+    return readFileSync(screenFile(id), "utf8");
+  } catch {
+    return asleepScreen("", at);
+  }
 }
 
 /** Environment for anything Henry spawns (sessiond, and through it every session). */
@@ -112,8 +150,10 @@ class SessionManager extends EventEmitter<SessionEvents> {
   /** Long input goes in paced pieces (typing.ts). */
   private typist = new Typist(
     (id, data) => this.client.send({ op: "write", id, data }),
-    (id) => this.live.get(id)?.session.status === "running",
+    (id) => this.hasProcess(id),
   );
+  /** What was typed into an asleep session, for Claude once it is back (sleep.ts flushes it). */
+  private pending = new Map<string, string>();
 
   constructor() {
     super();
@@ -136,7 +176,8 @@ class SessionManager extends EventEmitter<SessionEvents> {
     });
     this.client.on("exit", (id, exitCode) => {
       const l = this.live.get(id);
-      if (l) this.finish(l, exitCode);
+      if (l?.sleeping !== undefined) this.fallAsleep(l);
+      else if (l) this.finish(l, exitCode);
     });
     this.client.on("error", (id, message) => {
       const l = id ? this.live.get(id) : undefined;
@@ -202,11 +243,18 @@ class SessionManager extends EventEmitter<SessionEvents> {
     for (const sum of summaries) {
       const l = this.live.get(sum.id);
       if (l && !l.local) {
+        l.startedAt = sum.createdAt;
+        l.size = { cols: sum.cols, rows: sum.rows };
         if (sum.status === "exited" && l.session.status === "running") this.finish(l, sum.exitCode ?? 0);
         this.rebuildScreen(sum);
         continue;
       }
       const row = db.getSession(sum.id);
+      // Asleep since before this daemon: whatever sessiond still keeps of it is the process it ended.
+      if (row?.asleepSince) {
+        this.client.send({ op: "kill", id: sum.id, ...(sum.status === "running" ? { signal: "SIGKILL" } : {}) });
+        continue;
+      }
       if (row && sum.status === "exited" && db.isDismissed(row.id)) {
         this.client.send({ op: "kill", id: sum.id });
         continue;
@@ -228,7 +276,7 @@ class SessionManager extends EventEmitter<SessionEvents> {
       Object.assign(session, patch);
       if (!row) db.insertSession(session);
       else if (Object.keys(patch).length) db.updateSession(session.id, patch);
-      this.hold(sum.id, { session });
+      this.hold(sum.id, { session, startedAt: sum.createdAt, size: { cols: sum.cols, rows: sum.rows } });
       this.rebuildScreen(sum);
       this.emit("update", session);
     }
@@ -252,7 +300,8 @@ class SessionManager extends EventEmitter<SessionEvents> {
     if (fresh) {
       const aliveAt = Number(db.getMeta("alive_at") ?? 0);
       for (const s of db.listSessions()) {
-        if (known.has(s.id) || !restartable(s)) continue;
+        // An asleep one has no process to have lost; it wakes when asked, not at boot.
+        if (known.has(s.id) || !restartable(s) || s.asleepSince) continue;
         const died = s.status === "running" || (aliveAt > 0 && (s.endedAt ?? 0) >= aliveAt - DIED_WITH_MS);
         if (died && !endedOnPurpose(s)) this.lostAtStart.push(s);
       }
@@ -261,7 +310,12 @@ class SessionManager extends EventEmitter<SessionEvents> {
     // an earlier sessiond. Recent sessions come back exited (repos and flags
     // are still in the DB); kill (dismiss) drops them like any other exited session.
     for (const s of db.listSessions({ status: "running" })) {
-      if (!known.has(s.id)) db.updateSession(s.id, { status: "exited" });
+      if (s.asleepSince) {
+        // Put to sleep by the daemon before, perhaps before its process had gone: reconcile has
+        // ended whatever sessiond still held of it, and the pid it recorded is no one's.
+        if (s.pid !== undefined) db.updateSession(s.id, { pid: undefined });
+        this.hold(s.id, { session: { ...s, pid: undefined }, local: loadScreen(s.id, s.asleepSince) });
+      } else if (!known.has(s.id)) db.updateSession(s.id, { status: "exited" });
     }
     const cutoff = Date.now() - db.SESSION_RESTORE_WINDOW_MS;
     for (const s of db.listSessions({ limit: 20 })) {
@@ -301,8 +355,10 @@ class SessionManager extends EventEmitter<SessionEvents> {
 
   stats(): Record<string, number> {
     let running = 0;
-    for (const l of this.live.values()) if (l.session.status === "running") running++;
-    return { sessionsHeld: this.live.size, sessionsRunning: running, titleTails: this.titleTail.size };
+    let asleep = 0;
+    for (const l of this.live.values()) if (l.session.asleepSince) asleep++;
+    else if (l.session.status === "running") running++;
+    return { sessionsHeld: this.live.size, sessionsRunning: running, sessionsAsleep: asleep, titleTails: this.titleTail.size };
   }
 
   get(id: string): Session | undefined {
@@ -376,7 +432,9 @@ class SessionManager extends EventEmitter<SessionEvents> {
   async respawn(prior: Session, how: Respawn): Promise<Session | undefined> {
     await this.start();
     if (!this.client.connected) await this.client.connect();
-    if (this.live.get(prior.id)?.session.status === "running") return undefined;
+    const held = this.live.get(prior.id);
+    const waking = !!held?.session.asleepSince && held.sleeping === undefined;
+    if (how.wake ? !waking : held?.session.status === "running") return undefined;
     const shell = prior.kind === "shell" ? defaultShell() : undefined;
     const claudeId = prior.claudeSessionId!;
     const args = shell ? shell.args : this.claudeArgs([how.resume ? "--resume" : "--session-id", claudeId], how.extraArgs);
@@ -394,12 +452,19 @@ class SessionManager extends EventEmitter<SessionEvents> {
     if (prior.parentSessionId) session.parentSessionId = prior.parentSessionId;
     if (how.topicId) session.topicId = how.topicId;
     if (how.coordinator) session.coordinator = true;
+    // A wake is the same session carrying on: what you marked on it stays.
+    if (waking) for (const k of ["unseenSince", "remindAt", "lastSeenAt", "lastInputAt", "prompts"] as const) if (prior[k] !== undefined) Object.assign(session, { [k]: prior[k] });
     this.titleTail.delete(prior.id);
     screens.forget(prior.id);
     this.hold(prior.id, { session });
     db.reopenSession(prior.id);
-    db.updateSession(prior.id, { command: session.command, claudeActive: false, topicId: session.topicId, coordinator: !!session.coordinator });
-    this.launch(session, args);
+    db.updateSession(prior.id, { command: session.command, claudeActive: false, topicId: session.topicId, coordinator: !!session.coordinator, asleepSince: undefined });
+    if (waking) {
+      rmSync(screenFile(prior.id), { force: true });
+      // Windows still show the saved screen; Claude draws its own from a blank one.
+      this.emit("data", prior.id, "\x1bc");
+    }
+    this.launch(session, args, held?.size?.cols, held?.size?.rows);
     return session;
   }
 
@@ -432,20 +497,113 @@ class SessionManager extends EventEmitter<SessionEvents> {
       env.HENRY_CLAUDE = resolveClaude();
     }
     const spec = spawnSpec(command!, args);
+    const l = this.live.get(id);
+    if (l) Object.assign(l, { startedAt: Date.now(), size: { cols, rows } });
     screens.open(id, cols, rows);
     this.client.send({ op: "spawn", id, command: spec.command, args: spec.args, cwd: session.cwd, env, cols, rows });
     this.client.send({ op: "attach", id });
     this.emit("update", session);
   }
 
+  /** A PTY is behind it: running, and neither asleep nor falling asleep. */
+  private hasProcess(id: string): boolean {
+    const l = this.live.get(id);
+    return l?.session.status === "running" && !l.session.asleepSince && l.sleeping === undefined;
+  }
+
   write(id: string, data: string): void {
-    if (this.live.get(id)?.session.status === "running") this.typist.write(id, data);
+    const l = this.live.get(id);
+    if (l?.session.status !== "running") return;
+    const human = isHumanInput(data);
+    // Keys typed after the one that woke it queue behind that one until Claude is listening, or
+    // the rest of a line typed during the wake would land first. Terminal replies go straight
+    // through: a Claude starting up asks the terminal things and waits for the answers.
+    if (this.hasProcess(id) && !(human && this.pending.has(id))) return this.typist.write(id, data);
+    if (l.local !== undefined && !l.session.asleepSince) return;
+    // Only a person wakes it: a reply xterm sends on its own (a cursor report) would not.
+    if (!human) return;
+    this.pending.set(id, ((this.pending.get(id) ?? "") + data).slice(-PENDING_MAX));
+    this.want(id);
+  }
+
+  /** Ask for an asleep session back (sleep.ts wakes it). Falling asleep, it asks once it is. */
+  want(id: string): void {
+    if (this.live.get(id)?.session.asleepSince) this.emit("want", id);
+  }
+
+  /** A line from Henry in the windows showing the session, not from its process. */
+  say(id: string, text: string): void {
+    if (this.live.has(id)) this.emit("data", id, `\r\n\x1b[2m[henry] ${text}\x1b[0m`);
+  }
+
+  /** What was typed into it while asleep, once: for the woken Claude. */
+  takePending(id: string): string | undefined {
+    const data = this.pending.get(id);
+    this.pending.delete(id);
+    return data;
+  }
+
+  /**
+   * End a Claude session's process and keep the session, asleep (sleep.ts decides when). Its
+   * screen is kept for windows to show; nothing else is lost, since Claude writes its transcript
+   * as it goes and a wake resumes from it. False when there is no process of Henry's to end.
+   */
+  sleep(id: string): boolean {
+    const l = this.live.get(id);
+    if (!l || !this.hasProcess(id) || l.local !== undefined || l.external) return false;
+    const snapshot = screens.snapshot(id);
+    if (snapshot === undefined) return false;
+    const at = Date.now();
+    const screen = asleepScreen(snapshot, at);
+    // Written before the process is told to go, so a daemon that restarts in between finds it
+    // asleep (reconcile ends what is left of the process) rather than ended.
+    try {
+      mkdirSync(asleepDir(), { recursive: true });
+      writeFileSync(screenFile(id), screen);
+    } catch (e) {
+      console.error(`[sleep] could not keep the screen of ${id.slice(0, 8)}: ${(e as Error).message}`);
+      return false;
+    }
+    l.sleeping = screen;
+    l.session.asleepSince = at;
+    db.updateSession(id, { asleepSince: at });
+    this.client.send({ op: "kill", id, signal: "SIGHUP" });
+    setTimeout(() => {
+      if (this.live.get(id)?.sleeping !== undefined) this.client.send({ op: "kill", id, signal: "SIGKILL" });
+    }, 3000);
+    return true;
+  }
+
+  private fallAsleep(l: Live): void {
+    const { id } = l.session;
+    const screen = l.sleeping!;
+    l.sleeping = undefined;
+    if (l.session.status !== "running" || !l.session.asleepSince) return;
+    l.local = screen;
+    Object.assign(l.session, { pid: undefined, activity: undefined, activitySince: undefined });
+    screens.forget(id);
+    this.titleTail.delete(id);
+    // sessiond keeps an ended PTY's record until told, and a later daemon would read it as the session ending.
+    this.client.send({ op: "kill", id });
+    db.updateSession(id, { pid: undefined });
+    this.emit("data", id, screen);
+    this.emit("slept", id);
+    this.emit("update", l.session);
+    if (this.pending.has(id)) this.want(id);
+  }
+
+  /** When its current process was spawned, if Henry spawned one. */
+  startedAt(id: string): number | undefined {
+    return this.live.get(id)?.startedAt;
   }
 
   /** `redraw`: the window just showed this terminal again and wants the program to repaint
    * even at an unchanged size (platform.ts redrawByShrink says how). */
   resize(id: string, cols: number, rows: number, redraw = false): void {
-    if (this.live.get(id)?.session.status !== "running") return;
+    const l = this.live.get(id);
+    // Asleep, the size is kept for the wake rather than sent anywhere.
+    if (l && !redraw) l.size = { cols, rows };
+    if (!this.hasProcess(id)) return;
     if (redraw && redrawByShrink && rows > 1) {
       this.client.send({ op: "resize", id, cols, rows: rows - 1 });
       setTimeout(() => this.resize(id, cols, rows), 40);
@@ -460,6 +618,15 @@ class SessionManager extends EventEmitter<SessionEvents> {
     const l = this.live.get(id);
     if (!l) return;
     if (l.external && l.session.status === "running") {
+      this.finish(l, 0);
+    } else if (l.session.asleepSince) {
+      // Closing an asleep session ends it like any other. One still falling asleep has a process
+      // on its way out; it is told to hurry.
+      if (l.sleeping !== undefined) this.client.send({ op: "kill", id, signal: "SIGKILL" });
+      l.sleeping = undefined;
+      db.markClosed(id);
+      rmSync(screenFile(id), { force: true });
+      this.pending.delete(id);
       this.finish(l, 0);
     } else if (l.session.status === "running") {
       db.markClosed(id);
@@ -602,10 +769,11 @@ class SessionManager extends EventEmitter<SessionEvents> {
     l.session.prompts = undefined;
     l.session.unseenSince = undefined;
     l.session.remindAt = undefined;
+    l.session.asleepSince = undefined;
     // An ask outlives its turn, not its session: there is nobody left to come to.
     attention.clearSession(l.session.id, l.session.endedAt);
     this.titleTail.delete(l.session.id);
-    db.updateSession(l.session.id, { status: "exited", exitCode, endedAt: l.session.endedAt, unseenSince: undefined, remindAt: undefined });
+    db.updateSession(l.session.id, { status: "exited", exitCode, endedAt: l.session.endedAt, unseenSince: undefined, remindAt: undefined, asleepSince: undefined });
     this.emit("exit", l.session.id, exitCode);
     this.emit("update", l.session);
   }

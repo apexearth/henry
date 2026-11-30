@@ -17,6 +17,15 @@ export const WRITE_GAP_MS = 150;
 
 const PASTE_START = "\x1b[200~";
 
+/** Terminal replies xterm sends on its own (cursor reports, DA, focus, bracketed-paste
+ * markers) are CSI/OSC sequences; anything left after stripping them was a person. A bare
+ * ESC goes too, so Alt+key (ESC x) and Shift+Enter (ESC CR) still count by what follows. */
+const CONTROL = /\x1b\[[0-9;?<>=]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b/g;
+
+export function isHumanInput(data: string): boolean {
+  return data.replace(CONTROL, "").length > 0;
+}
+
 /** `data` cut into pieces of at most `max`, at a space where there is one, and never between
  * the two halves of a surrogate pair. Short input and bracketed pastes come back whole. */
 export function pieces(data: string, max = PIECE_CHARS): string[] {

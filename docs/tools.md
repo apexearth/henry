@@ -70,7 +70,8 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   title, never a guess, since a message to the wrong session is worse than none. The text goes into
   the recipient's input as `[message from "<title>" [<id>] on <machine>; answer it with
   henry_message to "<id>"] …` and is submitted when its turn is over, in the same queue as a
-  coordinator's prompts, so it never lands inside a turn. The answer is the recipient's own
+  coordinator's prompts, so it never lands inside a turn; a recipient that is asleep is woken for
+  it (sessions.md). The answer is the recipient's own
   `henry_message` back. Past 20 submitted in an hour, what a session is sent goes in as a draft
   for the user that says it was held and why, so two sessions cannot drive each other all night. To a paired machine it is a
   `POST /api/message` over the link; that machine delivers only to its own sessions and names the

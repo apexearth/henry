@@ -9,6 +9,7 @@ import * as db from "./db";
 import { notePresence } from "./human";
 import * as seen from "./seen";
 import { sessions } from "./sessions";
+import { isHumanInput } from "./typing";
 
 /** How far back the rail's prompt sparkline looks. */
 export const PROMPT_WINDOW_MS = 4 * 60 * 60_000;
@@ -29,14 +30,7 @@ export function stats(): Record<string, number> {
   return { engagementPrompts: prompts.size, engagementLastInput: lastInput.size };
 }
 
-/** Terminal replies xterm sends on its own (cursor reports, DA, focus, bracketed-paste
- * markers) are CSI/OSC sequences; anything left after stripping them was a person. A bare
- * ESC goes too, so Alt+key (ESC x) and Shift+Enter (ESC CR) still count by what follows. */
-const CONTROL = /\x1b\[[0-9;?<>=]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b/g;
-
-export function isHumanInput(data: string): boolean {
-  return data.replace(CONTROL, "").length > 0;
-}
+export { isHumanInput };
 
 function publish(sessionId: string): void {
   sessions.setEngagement(sessionId, lastInput.get(sessionId), prompts.get(sessionId));

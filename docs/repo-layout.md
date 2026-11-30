@@ -42,6 +42,7 @@ henry/
       src/topics.ts            # topics: membership, brief + notes, a member's prompt context, a coordinator's prompts
       src/coordinator.ts       # the coordinator's MCP tools: henry_topic, _session, _brief, _membership, _prompt
       src/activity.ts          # working | needsInput | waiting | idle, derived from hooks
+      src/sleep.ts             # quiet Claude sessions put to sleep, woken when typed into or messaged
       src/engagement.ts        # my prompts + keystrokes per session: lastInputAt, prompt sparkline
       src/seen.ts              # unseen marks (cleared by looking or typing) and rail reminders
       src/human.ts             # my minutes recorded + rolled up by local day (GET /api/human, POST /api/presence)

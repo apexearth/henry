@@ -149,6 +149,8 @@ input { background: var(--bg); border: 1px solid var(--border); border-radius: 4
 .mark.claude.act-needsInput { --mark: var(--warn); animation: mark-blink 1s steps(1, end) infinite; }
 .mark.claude.act-waiting { --mark: var(--ok); }
 .mark.claude.act-idle { --mark: var(--fg-dim); }
+/* Asleep: dim and still, eyes shut (Rail.tsx); a keystroke or a message wakes it. */
+.mark.claude.asleep { --mark: var(--fg-faint); }
 @keyframes mark-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 @keyframes mark-blink { 0%, 60% { opacity: 1; } 61%, 100% { opacity: 0.25; } }
 .rail-item .act { flex: none; font-size: 10px; color: var(--fg-dim); }

@@ -179,6 +179,7 @@ export function age(ts: number, now: number): string {
 }
 
 export function activityPhrase(s: Session, now: number): string {
+  if (s.asleepSince) return `asleep ${age(s.asleepSince, now)}; a message wakes it, and it answers once it is back`;
   const since = s.activitySince ? ` ${age(s.activitySince, now)}` : "";
   switch (s.activity) {
     case "working":

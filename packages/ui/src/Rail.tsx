@@ -14,15 +14,17 @@ import { activeRowIndex, answerAttention, answerSuggestion, busy, canFork, dupli
 
 const base = baseName;
 
-/** Clawd in twelve pixels: body, two eyes, two legs. Solid while running, an outline once exited. */
-function ClaudeMark({ on, activity }: { on: boolean; activity?: SessionActivity }) {
+/** Clawd in twelve pixels: body, two eyes, two legs. Solid while running, an outline once exited,
+ * eyes shut while asleep. */
+function ClaudeMark({ on, activity, asleep }: { on: boolean; activity?: SessionActivity; asleep?: boolean }) {
+  const eye = asleep ? { y: "5", height: "0.8" } : { y: "3.8", height: "2.4" };
   return (
-    <svg className={"mark claude" + (on ? " on" : "") + (activity ? " act-" + activity : "")} viewBox="0 0 12 12" width="14" height="14" aria-hidden>
+    <svg className={"mark claude" + (on ? " on" : "") + (asleep ? " asleep" : activity ? " act-" + activity : "")} viewBox="0 0 12 12" width="14" height="14" aria-hidden>
       <rect className="body" x="1.5" y="1.5" width="9" height="7" rx="1.2" />
       <rect className="leg" x="2.5" y="8.5" width="2" height="2.5" />
       <rect className="leg" x="7.5" y="8.5" width="2" height="2.5" />
-      <rect className="eye" x="4" y="3.8" width="1.2" height="2.4" />
-      <rect className="eye" x="6.8" y="3.8" width="1.2" height="2.4" />
+      <rect className="eye" x="4" width="1.2" {...eye} />
+      <rect className="eye" x="6.8" width="1.2" {...eye} />
     </svg>
   );
 }
@@ -329,13 +331,14 @@ function Rail({ onNew }: { onNew: () => void }) {
               const claude = isClaudeSession(s);
               const external = s.command === "external";
               const on = s.status === "running";
+              const asleep = on && s.asleepSince !== undefined;
               const repo = base(s.cwd);
               const i = rows.findIndex((r) => r.group === g.key && r.session === s);
               // The row you are on gets the full mark; the same session listed under another
               // repo is an echo, marked at half strength so ⌘↑/↓ has one obvious "here".
               const mark = i === here ? " active" : s.id === active ? " echo" : "";
               const what = external ? "Claude Code, started outside Henry" : s.kind === "shell" ? (claude ? "terminal, Claude Code running in it" : "terminal") : "Claude Code";
-              const state = on ? "running" : `exited${s.exitCode !== undefined ? ` (${s.exitCode})` : ""}${s.endedAt ? ` ${new Date(s.endedAt).toLocaleString()}` : ""}`;
+              const state = asleep ? `asleep since ${clock(s.asleepSince!, now)}: its Claude process was ended to free memory, and typing in it or messaging it wakes it` : on ? "running" : `exited${s.exitCode !== undefined ? ` (${s.exitCode})` : ""}${s.endedAt ? ` ${new Date(s.endedAt).toLocaleString()}` : ""}`;
               // Working: time in state. Waiting on you: time since you typed, which is what neglect is.
               const ago = on && s.activity ? since(busy(s) ? s.activitySince : s.lastInputAt ?? s.activitySince, now) : "";
               const typed = on && claude ? since(s.lastInputAt, now) : "";
@@ -363,7 +366,7 @@ function Rail({ onNew }: { onNew: () => void }) {
                   title={`${ask.map((a) => `asking you: ${a.message} (${until(a.deadline, now)})\n`).join("")}${fresh ? `not seen yet${since(s.unseenSince, now) ? `, for ${since(s.unseenSince, now)}` : ""}\n` : ""}${remindAt ? `reminder at ${clock(remindAt, now)}\n` : ""}${forkedFrom ? `forked from ${forkedFrom}\n` : ""}${s.coordinator ? "this topic's coordinator: it reads what the topic's sessions are doing and keeps their brief\n" : topicName ? `in the topic “${topicName}”\n` : ""}${what}, ${state}${on && s.activity ? ` — ${ACTIVITY_TEXT[s.activity]}${ago && busy(s) ? ` for ${ago}` : ""}` : ""}${yours}\n${s.cwd}${s.peer ? `\non ${s.peer} (remote, via its own Henry daemon)` : s.host ? `\non ${s.host}` : ""}${i >= 0 && i < 9 ? `\n${MOD}${i + 1}` : ""}${on ? `\nright click: mark unread, ${canFork(s) ? "fork, " : ""}${!s.coordinator ? "topic, " : ""}remind me later` : ""}`}>
                   {on && claude && <Spark prompts={s.prompts} now={now} />}
                   {/* Idle greys Clawd only once the row has begun to fade: in your working set it is still your move. */}
-                  {claude ? <ClaudeMark on={on} activity={on ? (s.activity === "idle" && !fade ? "waiting" : s.activity) : undefined} /> : <ShellMark on={on} />}
+                  {claude ? <ClaudeMark on={on} asleep={asleep} activity={on ? (s.activity === "idle" && !fade ? "waiting" : s.activity) : undefined} /> : <ShellMark on={on} />}
                   {fresh && <span className="unseen-dot" aria-label="not seen yet" />}
                   {forkedFrom && <span className="forked" aria-label={`forked from ${forkedFrom}`}>⑂</span>}
                   {s.coordinator && <span className="coord" aria-label="coordinator">◆</span>}

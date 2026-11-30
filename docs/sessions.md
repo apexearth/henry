@@ -64,7 +64,7 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   and `~` as a plain terminal; a typed path offers both. `defaultRepo` sorts first.
 - **Plain terminals are sessions too.** `kind: "shell"` runs `$SHELL -l` in the same PTY
   host with the same rail entry. The rail shows Clawd (orange, solid while running,
-  outline once exited) for Claude Code and `>_` (green, dim once exited) for a terminal,
+  eyes shut while asleep, outline once exited) for Claude Code and `>_` (green, dim once exited) for a terminal,
   decided by the session, not the user: a shell whose PATH-shimmed `claude`
   (`~/.henry/bin/claude`, which adds the launch settings) posts hooks flips to Clawd for as
   long as that Claude runs (`claudeActive`, set on the first hook with `HENRY_SESSION`,
@@ -83,7 +83,7 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
 - **What went down with the machine comes back by itself** (`daemon/src/restore.ts`,
   `restoreSessions`, default on). Only when the sessiond the daemon finds is not the one it
   last had (its pid, kept in the DB): a daemon restart against the same sessiond starts
-  nothing. Then every session that was running, or ended within a minute and a half of the
+  nothing. Then every session that was running (not one asleep, which stays asleep), or ended within a minute and a half of the
   daemon's last sign of life (it notes one every 30 s, since a shutdown can kill the sessions
   before the daemon), starts again in its own row: same id, tab, title, topic and history.
   Claude resumes its conversation (`--resume`, or a fresh start under the same id if it never
@@ -97,3 +97,21 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   the last sessiond (last 24h) is in the rail as exited, with its repos and flags and no
   output. Every session carries `host` (config
   `host`, default short hostname), groundwork for daemons on several machines.
+- **A quiet session sleeps** (`daemon/src/sleep.ts`; `sleepAfterMinutes`, default 60, 0 never).
+  A Claude process holds its memory whether anything happens in it or not. Once a Claude
+  session Henry launched has had its turn over for the hour, its process is ended and the session
+  stays in its row, asleep: still `running`, its screen as it was (kept in `~/.henry/asleep/`),
+  Clawd with its eyes shut. Not while anything could still come of it: a compaction running,
+  background work it started (however old; a dev server dies with the process), a loop, cron or
+  monitor it scheduled, an open ask, something queued for it, keys typed since the turn ended or
+  words in its input, or a window that had it in view or a key typed into it within the hour.
+  Terminals never sleep. The hour is Claude Code's own: it compacts a large idle conversation by
+  itself shortly before the prompt cache lapses, so a wake resumes the compacted conversation and
+  pays for a cache that was going cold anyway.
+- **Typing, a message or a coordinator's prompt wakes it.** A person's keys do, a terminal's own
+  replies do not, and the saved screen switches the window's mouse and focus reporting off so a
+  scroll or a click is not read as typing. The wake is `claude --resume` in the same row, in the
+  permission mode its hooks last reported, with a "waking" line meanwhile. What was typed goes in
+  1.5 s after its SessionStart (on Windows a key that lands as Claude Code starts is read twice),
+  and anything queued once it is between turns. A restart or a reboot leaves it asleep; closing
+  it ends it.

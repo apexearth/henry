@@ -151,7 +151,10 @@ function ingestHookInner(body: HookBody): IngestResult {
   broadcast({ type: "event", event });
   if (hookEvent === "Stop") transcript.catchUp(session.id);
   activity.note(session.id, hookEvent, payload, event.ts);
-  engagement.note(session.id, hookEvent, event.ts, str(payload.prompt));
+  // A process ended to put its session to sleep (sleep.ts) is not you leaving it: your prompts
+  // and last keystroke carry on into the wake.
+  const asleep = hookEvent === "SessionEnd" && !!session.asleepSince;
+  if (!asleep) engagement.note(session.id, hookEvent, event.ts, str(payload.prompt));
   const result: IngestResult = { event };
   if (hookEvent === "UserPromptSubmit") {
     try {
@@ -189,7 +192,7 @@ function ingestHookInner(body: HookBody): IngestResult {
   if (hookEvent === "SessionEnd") {
     transcript.stopTailing(session.id);
     if (session.command === "external") sessions.kill(session.id);
-    else sessions.claudeEnded(session.id);
+    else if (!asleep) sessions.claudeEnded(session.id);
   } else if (transcriptPath || session.claudeSessionId) {
     // SessionStart is the designed trigger, but any event will do: the daemon may have
     // started (or `henry install` run) after the session did.

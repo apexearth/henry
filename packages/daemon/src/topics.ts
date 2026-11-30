@@ -115,6 +115,8 @@ interface Deps {
   typedSince(id: string, since: number): boolean;
   /** What is typed in the session's input and not sent, off its screen ("" for nothing). */
   inputText(id: string): string | undefined;
+  /** Start an asleep session again (sleep.ts); what was queued for it goes in once it is listening. */
+  wake(id: string): void;
 }
 
 export type PeerTarget = { session: string } | { topic: string };
@@ -143,6 +145,7 @@ const real: Deps = {
   },
   typedSince: (id, since) => engagement.typedSince(id, since),
   inputText: (id) => screens.inputText(id),
+  wake: (id) => sessions.want(id),
   peerJoin: (sessionId, topicId) => {
     const link = federation.linkOf(sessionId);
     if (link?.status !== "connected") return false;
@@ -462,12 +465,14 @@ export async function startCoordinator(topicId: string): Promise<Result<Session>
  * coordinator again (if the topic has none running) and gets the coordinator's flags back; a
  * fork, or a coordinator's double, is only a member; a session whose topic closed gets nothing.
  */
-export function inherit(prior: Pick<Session, "topicId" | "coordinator"> | undefined, resumed: boolean): Pick<CreateOptions, "topicId" | "coordinator" | "extraArgs"> {
+export function inherit(prior: (Pick<Session, "topicId" | "coordinator"> & { id?: string }) | undefined, resumed: boolean): Pick<CreateOptions, "topicId" | "coordinator" | "extraArgs"> {
   const topicId = prior?.topicId;
   if (!topicId) return {};
   // A member of a topic a peer holds stays one; a coordinator only ever runs where its topic is.
   if (!topics.has(topicId)) return !prior.coordinator && deps.peerTopic(topicId) ? { topicId } : {};
-  if (prior.coordinator && resumed && !coordinatorOf(topicId)) return { topicId, coordinator: true, extraArgs: coordinatorArgs() };
+  // An asleep coordinator waking is its own topic's coordinator still, not a second one.
+  const other = coordinatorOf(topicId);
+  if (prior.coordinator && resumed && (!other || other.id === prior.id)) return { topicId, coordinator: true, extraArgs: coordinatorArgs() };
   if (prior.coordinator) return {};
   return { topicId };
 }
@@ -651,7 +656,10 @@ function enqueue(d: Delivery, to: Session, cap: number): Result<PromptOutcome> {
   }
   if (queue.length >= cap) return no(`"${to.title}" already has ${cap} messages waiting for its turn to end`);
   pending.set(to.id, [...queue, d]);
-  wakeLater(to, d.at);
+  // Asleep, it is not between turns until Claude is back and its SessionStart says so; that
+  // update is what flushes the queue.
+  if (to.asleepSince) deps.wake(to.id);
+  else wakeLater(to, d.at);
   return ok("queued");
 }
 

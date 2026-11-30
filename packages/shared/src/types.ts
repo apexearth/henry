@@ -66,6 +66,10 @@ export interface Session {
   topicId?: string;
   /** This session is its topic's coordinator. Persisted. */
   coordinator?: boolean;
+  /** Put to sleep (daemon/sleep.ts): its Claude process was ended to free memory, but the
+   * session is still `running` and keeps its row, and typing into it or messaging it starts
+   * Claude again on the same conversation. When it fell asleep. Persisted. */
+  asleepSince?: number;
 }
 
 /** A named set of sessions working on one subject, kept by its coordinator (daemon/topics.ts).
@@ -398,6 +402,9 @@ export interface HenryConfig {
   retentionDays: number;
   /** Start again the sessions that went down with the machine or sessiond (restore.ts). Default on. */
   restoreSessions?: boolean;
+  /** A Claude session whose turn has been over this many minutes, with nothing open, is put to
+   * sleep (sleep.ts); 0 never sleeps one. Default 60. */
+  sleepAfterMinutes?: number;
   /** The model Henry asks on its own behalf (voice answers, spoken notices, PR summaries). */
   overseer: {
     backend: OverseerBackend;
