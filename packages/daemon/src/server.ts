@@ -244,6 +244,11 @@ sessions.on("exit", (id, exitCode) => {
 });
 sessions.on("update", (session) => broadcast({ type: "session:update", session }));
 
+/** The size each window last reported per session. Every window shares one PTY and the latest
+ * report wins, so a phone that took a session narrow kept it narrow on the desk until something
+ * there changed size. Typing hands the size to the window typed in. */
+const sizes = new WeakMap<Client, Map<string, { cols: number; rows: number }>>();
+
 async function handleMessage(client: Client, msg: ClientMessage): Promise<void> {
   if (msg.type.startsWith("note")) return noteMessage(client, msg);
   // A session relayed from a paired machine: its link answers, in the same shapes. Not for a
@@ -287,13 +292,20 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
       client.attached.delete(msg.sessionId);
       client.unsubscribe(msg.sessionId);
       return;
-    case "pty:input":
+    case "pty:input": {
+      const want = sizes.get(client)?.get(msg.sessionId);
+      if (want) sessions.claimSize(msg.sessionId, want.cols, want.rows);
       sessions.write(msg.sessionId, msg.data);
       engagement.input(msg.sessionId, msg.data);
       return;
-    case "pty:resize":
+    }
+    case "pty:resize": {
+      let mine = sizes.get(client);
+      if (!mine) sizes.set(client, (mine = new Map()));
+      mine.set(msg.sessionId, { cols: msg.cols, rows: msg.rows });
       sessions.resize(msg.sessionId, msg.cols, msg.rows, msg.redraw);
       return;
+    }
     case "session:create": {
       if (msg.peer) {
         const remote = federation.linkNamed(msg.peer);

@@ -53,6 +53,35 @@ let softened = false;
  */
 const live = new Map<string, Terminal>();
 
+/**
+ * Every terminal's WebGL renderer draws from one glyph atlas shared across the window, and each
+ * keeps its own copy of it on the GPU. Those copies go stale (with dozens of terminals the atlas
+ * merges and renumbers its pages), and a stale one draws runs of text blank until a selection
+ * repaints them in new colours. Clearing the atlas makes every renderer re-rasterise and
+ * re-upload. It has to be all of them at once: a cleared atlas under a renderer that still
+ * remembers its cells draws them blank.
+ */
+function repaintAll() {
+  for (const t of live.values()) t.clearTextureAtlas();
+}
+
+type Henry = { _henryFit?: () => void; _henryResync?: () => void; _henryClaim?: () => void };
+
+/** Back at this window (from another app, or from the phone): repaint, and take back the size of
+ * the terminals on screen, which another window may have set since. */
+let watching = false;
+function watchReturns() {
+  if (watching) return;
+  watching = true;
+  const back = () => {
+    if (document.visibilityState !== "visible") return;
+    repaintAll();
+    for (const t of live.values()) (t as unknown as Henry)._henryClaim?.();
+  };
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
+}
+
 export function focusTerminal(sessionId: string): boolean {
   const t = live.get(sessionId);
   if (!t) return false;
@@ -508,6 +537,15 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
       clearTimeout(settle);
       send({ type: "pty:resize", sessionId, cols: t.cols, rows: t.rows, redraw: true });
     };
+    // A plain report of the size on screen, even unchanged here: another window may hold the PTY
+    // at its own size. The same size again is a no-op all the way down.
+    const claim = () => {
+      if (!visibleRef.current || !box.current?.clientWidth || !box.current.clientHeight) return;
+      f.fit();
+      last = `${t.cols}x${t.rows}`;
+      clearTimeout(settle);
+      send({ type: "pty:resize", sessionId, cols: t.cols, rows: t.rows });
+    };
     doFit();
     const offTheme = onTheme(() => {
       t.options.theme = xtermTheme();
@@ -518,8 +556,8 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
     term.current = t;
     fit.current = f;
     live.set(sessionId, t);
-    (t as unknown as { _henryFit: () => void })._henryFit = doFit;
-    (t as unknown as { _henryResync: () => void })._henryResync = resync;
+    Object.assign(t as unknown as Henry, { _henryFit: doFit, _henryResync: resync, _henryClaim: claim });
+    watchReturns();
     return () => {
       ro.disconnect();
       clearTimeout(settle);
@@ -563,7 +601,8 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
     let inner = 0;
     const outer = requestAnimationFrame(() => {
       inner = requestAnimationFrame(() => {
-        (term.current as unknown as { _henryResync?: () => void } | null)?._henryResync?.();
+        repaintAll();
+        (term.current as unknown as Henry | null)?._henryResync?.();
       });
     });
     return () => {
@@ -593,7 +632,7 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
     const next = fontSize ?? DEFAULT_FONT_SIZE;
     if (t.options.fontSize === next) return;
     t.options.fontSize = next;
-    (t as unknown as { _henryFit?: () => void })._henryFit?.();
+    (t as unknown as Henry)._henryFit?.();
   }, [fontSize]);
 
   return (

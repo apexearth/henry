@@ -597,12 +597,18 @@ class SessionManager extends EventEmitter<SessionEvents> {
     return this.live.get(id)?.startedAt;
   }
 
+  /** A window typing into a session takes its size back, if another window has set one since. */
+  claimSize(id: string, cols: number, rows: number): void {
+    const s = this.live.get(id)?.size;
+    if (s && (s.cols !== cols || s.rows !== rows)) this.resize(id, cols, rows);
+  }
+
   /** `redraw`: the window just showed this terminal again and wants the program to repaint
    * even at an unchanged size (platform.ts redrawByShrink says how). */
   resize(id: string, cols: number, rows: number, redraw = false): void {
     const l = this.live.get(id);
     // Asleep, the size is kept for the wake rather than sent anywhere.
-    if (l && !redraw) l.size = { cols, rows };
+    if (l) l.size = { cols, rows };
     if (!this.hasProcess(id)) return;
     if (redraw && redrawByShrink && rows > 1) {
       this.client.send({ op: "resize", id, cols, rows: rows - 1 });

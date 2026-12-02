@@ -4,7 +4,11 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
 
 - **Daemon owns the sessions, windows are clients.** PTYs live server-side (like
   tmux). Closing a window never kills a session. Several windows can attach to the
-  same daemon and see the same tabs.
+  same daemon and see the same tabs. They share one PTY size, which goes to the window
+  last in use: a terminal reports its size when it changes or is shown, the window
+  re-reports the terminals on screen when it is focused or comes back into view, and a
+  keystroke from a window whose last report differs from the PTY's size resizes it first,
+  so the desk takes a session back from the phone without a drag.
 - **PTYs live in `henry-sessiond`, not in the daemon.** A separate, long-lived Node
   process (`packages/sessiond`, node-pty its only dependency, no imports from the rest
   of the repo) owns the terminals and a 2 MB scrollback per session. The daemon finds it

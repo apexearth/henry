@@ -3,7 +3,11 @@
 What Henry is built on, how it is served, which ports it takes, and what differs on Windows.
 
 - **TypeScript end to end.** Bun runtime for the daemon, Vite + React + xterm.js for
-  the UI. Agentic-first: the stack Claude writes and tests fastest.
+  the UI. Agentic-first: the stack Claude writes and tests fastest. Terminals draw with
+  xterm's WebGL renderer, whose glyph atlas is shared by every terminal in a window while
+  each keeps its own GPU copy; a stale copy draws text blank until a selection repaints it,
+  so the window clears the atlas for every terminal at once (never one: the others would draw
+  blank) when a terminal is shown, the window is focused or it comes back into view.
 - **Browser or native, same page.** The daemon serves the UI at `http://127.0.0.1:14711`.
   `packages/shell` is a Tauri window on that URL and nothing else: no IPC, no state, no
   bundled frontend. It exists for the macOS menu, since a browser tab never sees ⌘N or
