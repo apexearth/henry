@@ -9,6 +9,15 @@ and serves `henry_ask`, `ui/src/panels/Notes.tsx` shows it as the "Needs you" ta
   or decision the session is waiting on, with up to six options, or with `fyi` a reminder: something
   you must not forget, with nothing to answer. Every hosted session and every coordinator has it.
   The same words twice is one note, and a session has at most six open.
+- **Henry also takes them from how a turn ends,** because sessions seldom call the tool on their
+  own. On `Stop`, the closing section of Claude's last message (after its last rule or heading, else
+  its last two paragraphs, code blocks left out) is read: if it asks something ("Your call", "should
+  I…", "for you to decide", a question mark), the asking paragraph becomes a note, or each listed
+  question its own, with Yes / No buttons when it is a yes-or-no question. "Nothing for you to
+  decide" is not an ask. A turn in which the session called `henry_ask` is left to it. Taken notes
+  close when you next type into that session's terminal, since that is you answering there; a
+  message from another session landing in it does not close them. When a session is at six, a new
+  taken note replaces its oldest taken one.
 - **A note stays until it is dealt with.** Nothing expires one. It goes when you answer it, when you
   tick it off (✓, with an undo for a few seconds), or when its session withdraws it with `done`.
 - **Answering from the list types the answer into the session.** An option's button or the text
@@ -17,7 +26,7 @@ and serves `henry_ask`, `ui/src/panels/Notes.tsx` shows it as the "Needs you" ta
   coordinator's prompts (`topics.queueText`), waking it if it is asleep. If it cannot go in, the
   note opens again rather than the answer being lost. A note whose session is not running offers
   no answer box, only ✓.
-- **Answering in the session works too.** While a session has notes open, each prompt you send it
+- **Answering in the session works too.** While a session has `henry_ask` notes open, each prompt you send it
   carries them in the `UserPromptSubmit` hook's added context, with the instruction to call
   `henry_ask` with `done` for one the prompt settles. So typing "squash it" into the coordinator
   clears "squash or merge?".

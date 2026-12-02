@@ -48,9 +48,17 @@ export interface Deps {
   title(s: Session): string;
   /** Type text into a session here between its turns, and submit it. */
   queue(to: Session, text: string): { ok: true } | { ok: false; reason: string };
+  /** Whether you typed into the session's terminal at or after `since`. */
+  typedSince(sessionId: string, since: number): boolean;
 }
 
-const none: Deps = { me: () => "", session: () => undefined, title: (s) => s.title, queue: () => ({ ok: false, reason: "not wired" }) };
+const none: Deps = {
+  me: () => "",
+  session: () => undefined,
+  title: (s) => s.title,
+  queue: () => ({ ok: false, reason: "not wired" }),
+  typedSince: () => false,
+};
 let deps = none;
 
 /** server.ts wires the sessions and the input queue; tests a fake. */
@@ -83,6 +91,8 @@ export interface AskInput {
   text: string;
   options?: string[];
   reminder?: boolean;
+  /** Taken from the end of a turn (onStop), not asked with the tool. */
+  auto?: boolean;
 }
 
 export type AskResult = { ok: true; note: Note; already?: boolean } | { ok: false; reason: string };
@@ -96,7 +106,10 @@ export function ask(s: Session, input: AskInput, now = Date.now()): AskResult {
   // The same words twice is a retry, not a second note.
   const same = mine.find((n) => n.text === text);
   if (same) return { ok: true, note: same, already: true };
-  if (mine.length >= MAX_OPEN_PER_SESSION) {
+  // Taken notes make room for themselves: the oldest taken one is the likeliest to be stale.
+  const oldestAuto = mine.filter((n) => n.auto).sort((a, b) => a.createdAt - b.createdAt)[0];
+  if (input.auto && mine.length >= MAX_OPEN_PER_SESSION && oldestAuto) touch({ ...oldestAuto, deleted: true });
+  else if (mine.length >= MAX_OPEN_PER_SESSION) {
     return { ok: false, reason: `${mine.length} notes from this session are already open; withdraw one that is settled (done:"<id>") first` };
   }
   let id = crypto.randomUUID().slice(0, 6);
@@ -110,6 +123,7 @@ export function ask(s: Session, input: AskInput, now = Date.now()): AskResult {
     topicId: s.topicId ?? undefined,
     options: options.length ? options : undefined,
     reminder: input.reminder || undefined,
+    auto: input.auto || undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -141,7 +155,7 @@ export function answer(id: string, raw: string): Note | undefined {
 function deliver(n: Note): void {
   if (!n.answer || !n.deleted || !n.sessionId || n.host !== deps.me()) return;
   const s = deps.session(n.sessionId);
-  const text = `[your answer to "${oneLine(n.text, 160)}" (henry_ask ${n.id})] ${n.answer}`;
+  const text = `[your answer to "${oneLine(n.text, 160)}"${n.auto ? "" : ` (henry_ask ${n.id})`}] ${n.answer}`;
   const r = s ? deps.queue(s, text) : { ok: false as const, reason: "that session is not running" };
   if (r.ok) return void console.log(`[notes] answer -> ${s!.title} [${s!.id.slice(0, 8)}]`);
   console.error(`[notes] answer to ${n.id} not delivered: ${r.reason}`);
@@ -216,6 +230,7 @@ function sane(v: unknown): Note | undefined {
     topicId: str(o.topicId, 100),
     options: options.length ? options : undefined,
     reminder: o.reminder === true || undefined,
+    auto: o.auto === true || undefined,
     answer: str(o.answer, MAX_ANSWER),
     createdAt: o.createdAt,
     queuedAt: typeof o.queuedAt === "number" ? o.queuedAt : undefined,
@@ -232,7 +247,7 @@ export function prune(now = Date.now()): number {
 /** Added to each prompt you send a session that has notes open, so an answer typed in the chat
  * still clears the note it answers. */
 export function reminderFor(sessionId: string): string | undefined {
-  const open = openFor(sessionId);
+  const open = openFor(sessionId).filter((n) => !n.auto);
   if (!open.length) return undefined;
   const lines = open.map((n) => `- [${n.id}] ${n.reminder ? "(to keep in mind) " : ""}${n.text}${n.options ? ` (options: ${n.options.join(" / ")})` : ""}`);
   return [
@@ -240,6 +255,94 @@ export function reminderFor(sessionId: string): string | undefined {
     ...lines,
     'If this message answers or settles one, act on it and call henry_ask with done:"<id>" for it. Otherwise leave them; do not mention this list unless asked.',
   ].join("\n");
+}
+
+// ---- taken from the end of a turn ----
+//
+// Sessions rarely call henry_ask on their own: they end the turn with "Your call: should I…?" and
+// stop. So Henry reads how each turn ends, and a closing question goes on the list by itself. You
+// typing into that session afterwards is you answering there, and closes what was taken from it;
+// a message from another session landing in it does not.
+
+/** Words that end a turn on something only you can settle, with or without a question mark. */
+const ASKING =
+  /\b(your call|for you to decide|you to decide|decision needed|needs? from you|want me to|should I|shall I|do you want|would you like|which (one|do you)|let me know|tell me (if|whether|which|what)|say the word|if you agree|needs your|your (ok|okay|go-ahead|sign-off)|ok to|okay to|go ahead)\b/i;
+/** …and words that say there is nothing to settle. */
+const NOT_ASKING = /\b(nothing (else |new |more )?(for you|to decide|needed from you|from you)|for you to decide: nothing|no (decision|action) (is )?needed)\b/i;
+const YES_NO = /^(should|shall|can|may) (i|we)\b|^(do you want|want (me|this|that|it|these)\b|would you like|go ahead|ok(ay)? to|is it ok)/i;
+const MAX_TAKEN = 4;
+/** The closing section of a turn, past which nothing is read. */
+const TAIL_CHARS = 1_500;
+
+const plain = (s: string) => s.replace(/\*\*|__|`/g, "").trim();
+/** A question that ran long keeps its end, where the question is. */
+const keepEnd = (s: string) => {
+  const t = oneLine(s, Number.MAX_SAFE_INTEGER);
+  if (t.length <= MAX_TEXT) return t;
+  const cut = t.slice(-(MAX_TEXT - 1));
+  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+};
+const asks = (raw: string) => {
+  const s = plain(raw);
+  return !NOT_ASKING.test(s) && (ASKING.test(s) || /\?(?=[\s_)]|$)/.test(s.replace(/https?:\/\/\S+/g, "")));
+};
+/** Yes / No when the question is one, once a leading label ("Chart fix:") is off. */
+function yesNo(s: string): string[] | undefined {
+  const q = s.split(/(?<=[.!:])\s+/).find((x) => x.includes("?")) ?? s;
+  return YES_NO.test(q.replace(/^[^:?]{1,40}:\s*/, "").replace(/^(your call|for you to decide)[:\s]*/i, "")) ? ["Yes", "No"] : undefined;
+}
+
+/** What a turn's last message asks of you: its closing section, one note per listed question. */
+export function questionsIn(message: string): AskInput[] {
+  const text = message.replace(/```[\s\S]*?```/g, "").trimEnd();
+  if (!text) return [];
+  const lines = text.split("\n");
+  // From the last rule or heading, if that is the closing section; otherwise the last two paragraphs.
+  let from = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^\s*(-{3,}|\*{3,}|_{3,}|#{1,6}\s)\s*/.test(lines[i]!)) {
+      from = i;
+      break;
+    }
+  }
+  let tail = from >= 0 ? lines.slice(from).join("\n") : "";
+  if (!tail || tail.length > TAIL_CHARS) tail = text.split(/\n\s*\n/).slice(-2).join("\n\n");
+  tail = tail.replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, "").trim();
+  if (tail.length > TAIL_CHARS) tail = tail.slice(-TAIL_CHARS);
+  if (!asks(tail)) return [];
+
+  const items = tail.split("\n").filter((l) => /^\s*(\d+[.)]|[-*•])\s+/.test(l)).map((l) => plain(l.replace(/^\s*(\d+[.)]|[-*•])\s+/, "")));
+  const questions = items.filter(asks);
+  if (questions.length >= 2) return questions.slice(0, MAX_TAKEN).map((q) => ({ text: keepEnd(q), options: yesNo(q), auto: true }));
+  // The paragraph that asks, not the whole section around it.
+  const para = plain(tail.split(/\n\s*\n/).filter(asks).at(-1)!.replace(/^#{1,6}\s+/gm, ""));
+  return [{ text: keepEnd(para), options: yesNo(para), auto: true }];
+}
+
+/** When each session's current turn began, and when it last called henry_ask. */
+const turnFrom = new Map<string, number>();
+const askedAt = new Map<string, number>();
+
+/** A prompt went into a session (UserPromptSubmit). If you typed it, what Henry took from that
+ * session's earlier turns is answered. */
+export function onPrompt(sessionId: string, now = Date.now()): void {
+  turnFrom.set(sessionId, now);
+  for (const n of openFor(sessionId)) {
+    if (n.auto && deps.typedSince(sessionId, n.createdAt)) touch({ ...n, deleted: true });
+  }
+}
+
+/** A turn ended (Stop): a closing question goes on the list, unless the session put what it needs
+ * there itself this turn. */
+export function onStop(s: Session, lastMessage: string | undefined, now = Date.now()): Note[] {
+  if (!lastMessage) return [];
+  if ((askedAt.get(s.id) ?? -1) >= (turnFrom.get(s.id) ?? 0)) return [];
+  const taken: Note[] = [];
+  for (const q of questionsIn(lastMessage)) {
+    const r = ask(s, q, now);
+    if (r.ok && !r.already) taken.push(r.note);
+  }
+  return taken;
 }
 
 // ---- henry_ask ----
@@ -268,6 +371,7 @@ export function askCall(args: Record<string, unknown>, ctx: CallContext): string
     return typeof r === "string" ? `henry: ${r}` : `removed "${r.text}" from the user's list.`;
   }
   const options = Array.isArray(args.options) ? args.options.filter((o): o is string => typeof o === "string") : undefined;
+  askedAt.set(s.id, Date.now());
   const r = ask(s, { text: typeof args.text === "string" ? args.text : "", options, reminder: args.fyi === true });
   if (!r.ok) return `henry: ${r.reason}`;
   const n = r.note;

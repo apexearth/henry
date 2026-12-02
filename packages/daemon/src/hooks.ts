@@ -166,6 +166,7 @@ function ingestHookInner(body: HookBody): IngestResult {
       console.error("[hook] topic context failed:", e);
     }
     try {
+      notes.onPrompt(session.id, event.ts);
       const open = notes.reminderFor(session.id);
       if (open) result.context = result.context ? `${result.context}\n\n${open}` : open;
     } catch (e) {
@@ -176,6 +177,11 @@ function ingestHookInner(body: HookBody): IngestResult {
   // coordinator asked for ends with the plain Stop.
   if (hookEvent === "Stop" && !payload.stop_hook_active) {
     topics.onStop(session.id).catch((e) => console.error("[hook] topic reply failed:", e));
+    try {
+      notes.onStop(session, str(payload.last_assistant_message), event.ts);
+    } catch (e) {
+      console.error("[hook] notes from turn failed:", e);
+    }
   }
 
   if (event.severity !== "info") {

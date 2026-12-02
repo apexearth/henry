@@ -536,6 +536,7 @@ export async function startServer(): Promise<void> {
       const r = topics.queueText(to, text, true, 5);
       return r.ok ? { ok: true } : r;
     },
+    typedSince: engagement.typedSince,
   });
   topics.start();
   restore.start(broadcast);

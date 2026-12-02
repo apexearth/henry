@@ -23,6 +23,7 @@ let windows: ServerMessage[] = [];
 let links: Note[][] = [];
 let typed: { to: string; text: string }[] = [];
 let queueFails = false;
+let typedAt = -1;
 const session = (id: string, over: Partial<Session> = {}) => ({ id, title: `t-${id}`, status: "running", topicId: "top1", ...over }) as Session;
 const s1 = session("s1");
 beforeEach(() => {
@@ -32,8 +33,10 @@ beforeEach(() => {
   typed = [];
   queueFails = false;
   notes.setOutputs((m) => windows.push(m), (n) => links.push(n));
+  typedAt = -1;
   notes.setDeps({
     me: () => "desk",
+    typedSince: (_id, since) => typedAt >= since,
     session: (id) => (id === "s1" ? s1 : undefined),
     queue: (to, text) => (queueFails ? { ok: false, reason: "full" } : (typed.push({ to: to.id, text }), { ok: true })),
   });
@@ -156,5 +159,54 @@ describe("notes", () => {
     notes.merge([peerNote({ id: "old-gone", deleted: true, updatedAt: 1 }), peerNote({ id: "old-live", updatedAt: 1 })]);
     expect(notes.prune()).toBe(1);
     expect(notes.list().map((n) => n.id)).toEqual(["old-live"]);
+  });
+});
+
+describe("taken from the end of a turn", () => {
+  test("a closing question is found, with yes/no when it is one", () => {
+    const msg = "Traced it to the charger.\n\nThe gap lines up with charging.\n\n---\n**Your call:** should I trace the charging path? It's code reading only.";
+    expect(notes.questionsIn(msg)).toEqual([{ text: "Your call: should I trace the charging path? It's code reading only.", options: ["Yes", "No"], auto: true }]);
+    expect(notes.questionsIn("Rehearse on pack 2 or the bench pack? I recommend pack 2.")[0]).toMatchObject({ text: "Rehearse on pack 2 or the bench pack? I recommend pack 2." });
+  });
+
+  test("listed questions are one note each; a code block, a link and a report are not asks", () => {
+    const msg = "Done.\n\n**Your call**\n1. **Chart fix:** should I open a PR?\n2. **Pack:** pack 2 or the bench pack?";
+    expect(notes.questionsIn(msg).map((q) => q.text)).toEqual(["Chart fix: should I open a PR?", "Pack: pack 2 or the bench pack?"]);
+    expect(notes.questionsIn("Ran it:\n\n```\nok?\n```")).toEqual([]);
+    expect(notes.questionsIn("See https://x.test/a?b=1 for the build. Nothing is committed.")).toEqual([]);
+    expect(notes.questionsIn("The row now reads as agreed. **For you to decide:** nothing new.")).toEqual([]);
+  });
+
+  test("it goes on the list; typing into the session closes it, a message from elsewhere does not", () => {
+    const t = Date.now() + 60_000;
+    notes.onPrompt("s1", t);
+    const [n] = notes.onStop(s1, "Should I merge it?", t + 100);
+    expect(n).toMatchObject({ text: "Should I merge it?", auto: true, sessionId: "s1" });
+    expect(notes.reminderFor("s1")).toBeUndefined();
+    notes.onPrompt("s1", t + 200);
+    expect(notes.openFor("s1")).toHaveLength(1);
+    typedAt = t + 250;
+    notes.onPrompt("s1", t + 300);
+    expect(notes.openFor("s1")).toEqual([]);
+  });
+
+  test("a turn in which the session called henry_ask is left to it", () => {
+    notes.onPrompt("s1", Date.now() - 10);
+    notes.askCall({ text: "Squash or merge?", options: ["squash", "merge"] }, { sessionId: "s1" } as never);
+    expect(notes.onStop(s1, "Squash or merge? It's on your list.")).toEqual([]);
+    expect(notes.openFor("s1").map((n) => n.text)).toEqual(["Squash or merge?"]);
+  });
+
+  test("taken notes make room for themselves; the oldest taken one goes", () => {
+    for (let i = 0; i < notes.MAX_OPEN_PER_SESSION; i++) notes.ask(s1, { text: `q${i}?`, auto: true }, i);
+    expect(notes.ask(s1, { text: "newest?", auto: true }, 99).ok).toBe(true);
+    expect(notes.openFor("s1").map((n) => n.text)).not.toContain("q0?");
+    expect(notes.openFor("s1")).toHaveLength(notes.MAX_OPEN_PER_SESSION);
+  });
+
+  test("an answer to a taken note is typed in without a henry_ask id", () => {
+    const n = asked("Should I merge it?", { auto: true });
+    notes.answer(n.id, "yes");
+    expect(typed).toEqual([{ to: "s1", text: '[your answer to "Should I merge it?"] yes' }]);
   });
 });

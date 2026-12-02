@@ -285,6 +285,9 @@ export interface Note {
   options?: string[];
   /** Nothing to answer: something to keep in mind, ticked off when it no longer matters. */
   reminder?: boolean;
+  /** Henry took it from the end of the session's turn, not from `henry_ask`: it closes when you
+   * next type into that session, which is you answering there. */
+  auto?: boolean;
   /** What you answered from the list. Set together with `deleted`; the session's machine types
    * it into the session when the change reaches it. */
   answer?: string;

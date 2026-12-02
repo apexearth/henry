@@ -154,7 +154,7 @@ for (const col of ["context_tokens", "context_window"]) {
 db.exec("DROP TABLE IF EXISTS playbook");
 {
   const cols = new Set((db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).map((c) => c.name));
-  for (const [col, type] of [["queued_at", "INTEGER"], ["topic_id", "TEXT"], ["options", "TEXT"], ["reminder", "INTEGER"], ["answer", "TEXT"]]) {
+  for (const [col, type] of [["queued_at", "INTEGER"], ["topic_id", "TEXT"], ["options", "TEXT"], ["reminder", "INTEGER"], ["answer", "TEXT"], ["auto", "INTEGER"]]) {
     if (!cols.has(col!)) db.exec(`ALTER TABLE notes ADD COLUMN ${col} ${type}`);
   }
 }
@@ -592,7 +592,7 @@ export function clearTopicSuggestions(sessionId: string): void {
 
 interface NoteRow {
   id: string; text: string; host: string; session_id: string | null; session_title: string | null; topic_id: string | null;
-  options: string | null; reminder: number | null; answer: string | null; created_at: number; queued_at: number | null; updated_at: number; deleted: number;
+  options: string | null; reminder: number | null; auto: number | null; answer: string | null; created_at: number; queued_at: number | null; updated_at: number; deleted: number;
 }
 
 function rowToNote(r: NoteRow): Note {
@@ -611,6 +611,7 @@ function rowToNote(r: NoteRow): Note {
     topicId: r.topic_id ?? undefined,
     options,
     reminder: r.reminder ? true : undefined,
+    auto: r.auto ? true : undefined,
     answer: r.answer ?? undefined,
     createdAt: r.created_at,
     queuedAt: r.queued_at ?? undefined,
@@ -620,14 +621,14 @@ function rowToNote(r: NoteRow): Note {
 }
 
 export function putNote(n: Note): void {
-  db.prepare(`INSERT INTO notes (id, text, host, session_id, session_title, topic_id, options, reminder, answer, created_at, queued_at, updated_at, deleted)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO notes (id, text, host, session_id, session_title, topic_id, options, reminder, auto, answer, created_at, queued_at, updated_at, deleted)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET text = excluded.text, host = excluded.host, session_id = excluded.session_id, session_title = excluded.session_title,
-      topic_id = excluded.topic_id, options = excluded.options, reminder = excluded.reminder, answer = excluded.answer,
+      topic_id = excluded.topic_id, options = excluded.options, reminder = excluded.reminder, auto = excluded.auto, answer = excluded.answer,
       created_at = excluded.created_at, queued_at = excluded.queued_at, updated_at = excluded.updated_at, deleted = excluded.deleted`)
     .run(
       n.id, n.text, n.host, n.sessionId ?? null, n.sessionTitle ?? null, n.topicId ?? null, n.options?.length ? JSON.stringify(n.options) : null,
-      n.reminder ? 1 : 0, n.answer ?? null, n.createdAt, n.queuedAt ?? null, n.updatedAt, n.deleted ? 1 : 0,
+      n.reminder ? 1 : 0, n.auto ? 1 : 0, n.answer ?? null, n.createdAt, n.queuedAt ?? null, n.updatedAt, n.deleted ? 1 : 0,
     );
 }
 
