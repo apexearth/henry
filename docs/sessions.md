@@ -119,3 +119,7 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   1.5 s after its SessionStart (on Windows a key that lands as Claude Code starts is read twice),
   and anything queued once it is between turns. A restart or a reboot leaves it asleep; closing
   it ends it.
+- **"Restart Claude" is a sleep and an immediate wake** (the rail row's right-click menu, on any
+  machine's Claude session Henry started). The process ends and comes back in the same row on the
+  same conversation and permission mode, so it reads new MCP tools, settings and CLAUDE.md. A turn
+  in progress is cut off: you asked for it.

@@ -35,6 +35,9 @@ export type ClientMessage =
       peer?: string;
     }
   | { type: "session:kill"; sessionId: string }
+  /** End a Claude session's process and start it again on the same conversation, in the same tab
+   * and permission mode (sleep.ts restart): new MCP tools, settings and CLAUDE.md are read again. */
+  | { type: "session:restart"; sessionId: string }
   | { type: "flags:markRead"; ids: string[] }
   /** You saw a session's ask for you (clicked it, or typed into the session). It stops showing
    * and, if the session is holding a `henry_attention` call open, that call returns. */

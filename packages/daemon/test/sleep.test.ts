@@ -310,4 +310,24 @@ describe("a quiet session sleeps and wakes", () => {
     expect(existsSync(join(home, "asleep", `${id}.ans`))).toBe(false);
     w.close();
   });
+
+  test("restart ends its Claude and resumes the same conversation in the same row", async () => {
+    const port = PORT_A + 1;
+    const w = await openWindow(port);
+    w.send({ type: "session:create", cwd, title: "restartable", kind: "claude", requestId: "rr" });
+    const made = await waitFor("session:update rr", () => w.inbox.find((m) => m.type === "session:update" && m.requestId === "rr") as Extract<ServerMessage, { type: "session:update" }> | undefined);
+    const rid = made.session.id;
+    w.send({ type: "attach", sessionId: rid });
+    await waitFor("fake claude started", () => (w.screen(rid).includes("fake-claude fresh") ? true : undefined));
+    const pid = (await waitFor("its pid", async () => (await state(port)).sessions.find((s) => s.id === rid)?.pid)) as number;
+    await waitFor("its conversation", async () => (await state(port)).sessions.find((s) => s.id === rid)?.claudeSessionId);
+    w.send({ type: "session:restart", sessionId: rid });
+    // Started again in the same row and the mode it was in. (This daemon's sleep threshold is
+    // seconds, so it may doze off again right after; the restart is what is checked.)
+    await waitFor("started again", () => (/waking it[\s\S]*fake-claude \w+ mode=auto/.test(w.screen(rid)) ? true : undefined), 15000);
+    await waitFor("old process gone", () => (pidAlive(pid) ? undefined : true));
+    expect((await state(port)).sessions.find((s) => s.id === rid)!.status).toBe("running");
+    w.send({ type: "session:kill", sessionId: rid });
+    w.close();
+  }, 30000);
 });

@@ -338,6 +338,11 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
       sessions.kill(msg.sessionId);
       if (!sessions.get(msg.sessionId)) broadcast({ type: "state", ...buildState() });
       return;
+    case "session:restart": {
+      const refused = sleep.restart(msg.sessionId);
+      if (refused) console.error(`[ws] restart ${msg.sessionId.slice(0, 8)}: ${refused}`);
+      return;
+    }
     case "flags:markRead":
       db.markFlagsRead(client.fromPeer ? msg.ids : federation.markFlagsRead(msg.ids));
       return;
@@ -443,6 +448,7 @@ function handleRemote(client: Client, msg: ClientMessage, link: PeerLink): void 
     case "pty:input":
     case "pty:resize":
     case "session:kill":
+    case "session:restart":
     case "repo:diff":
     case "session:seen":
     case "session:remind":

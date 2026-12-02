@@ -52,10 +52,10 @@ export interface Candidate {
 /** Whether a session should be put to sleep now. */
 export function sleepy(c: Candidate, afterMs: number, now: number): boolean {
   const s = c.session;
-  if (afterMs <= 0 || s.peer || s.status !== "running" || s.asleepSince) return false;
+  if (afterMs <= 0 || s.asleepSince) return false;
   // A Claude Henry launched, which it can launch again on the same conversation. A terminal is
   // cheap, and one running claude inside is the user's shell, not Henry's to end.
-  if (s.kind === "shell" || !s.claudeSessionId || programName(s.command ?? "") !== "claude") return false;
+  if (!relaunchable(s)) return false;
   if (s.activity !== "waiting" && s.activity !== "idle") return false;
   const f = c.facts;
   if (f.turnEndedAt === undefined || f.compacting || f.openTasks > 0 || f.scheduled) return false;
@@ -75,6 +75,29 @@ export function tick(now = Date.now()): void {
     if (!sleepy({ session: s, facts, asking: asking.has(s.id), queued: topics.queuedFor(s.id), draft }, after, now)) continue;
     if (sessions.sleep(s.id)) console.log(`[sleep] ${s.title} (${s.id.slice(0, 8)}) put to sleep, its turn over for ${Math.round((now - facts.turnEndedAt!) / 60_000)} min`);
   }
+}
+
+/** Sessions put to sleep only to be woken at once: a restart. */
+const restarting = new Set<string>();
+
+/** Whether Henry launched this Claude and can launch it again on the same conversation. */
+function relaunchable(s: Session): boolean {
+  return !s.peer && s.status === "running" && s.kind !== "shell" && !!s.claudeSessionId && programName(s.command ?? "") === "claude";
+}
+
+/**
+ * You asked for it from the rail: the process ends and comes straight back on the same
+ * conversation, in the same tab and permission mode, so it reads new MCP tools, settings and
+ * CLAUDE.md. It is a sleep followed by a wake, mid-turn or not: you chose it. Returns why not.
+ */
+export function restart(id: string): string | undefined {
+  const s = sessions.get(id);
+  if (!s || !relaunchable(s)) return "not a Claude session Henry started here";
+  if (s.asleepSince) return void wake(id);
+  if (!sessions.sleep(id)) return "its process could not be ended";
+  restarting.add(id);
+  console.log(`[sleep] ${s.title} (${id.slice(0, 8)}) restarting`);
+  return undefined;
 }
 
 /** The mode the session was in, from its latest hook that says. */
@@ -139,6 +162,7 @@ export function start(): void {
     sessions.on("slept", (id) => {
       activity.clear(id);
       stopTailing(id);
+      if (restarting.delete(id)) void wake(id);
     });
     // Its SessionStart, seen as `waiting`, is how a woken Claude says it is at its prompt.
     sessions.on("update", (s) => {

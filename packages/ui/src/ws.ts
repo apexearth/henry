@@ -663,6 +663,11 @@ export function killSession(sessionId: string): void {
   send({ type: "session:kill", sessionId });
 }
 
+/** Its Claude ends and starts again on the same conversation, in the same tab and mode. */
+export function restartSession(sessionId: string): void {
+  send({ type: "session:restart", sessionId });
+}
+
 export function markFlagsRead(ids: string[]): void {
   if (!ids.length) return;
   send({ type: "flags:markRead", ids });
