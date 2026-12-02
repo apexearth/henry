@@ -178,14 +178,14 @@ export const usage: Usage = {
 
 export const notes: Note[] = [
   {
-    id: "n1", text: "Retry-After must be the time the next token lands, not a flat 60. Check it before the PR.", host: HOST,
-    sessionId: "d1", sessionTitle: "rate limiter", createdAt: ago(40 * MIN), updatedAt: ago(40 * MIN),
+    id: "n1", text: "Retry-After: the time the next token lands, or a flat 60 like the old limiter?", host: HOST,
+    options: ["time of the next token", "flat 60"], sessionId: "d1", sessionTitle: "rate limiter", createdAt: ago(40 * MIN), updatedAt: ago(40 * MIN),
   },
   {
-    id: "n2", text: "infra committed the provider pin straight onto main. Move it to a branch before anyone pulls.", host: HOST,
+    id: "n2", text: "The provider pin went straight onto main. Move it to a branch before anyone pulls.", host: HOST, reminder: true,
     sessionId: "d3", sessionTitle: "terraform drift", createdAt: ago(25 * MIN), updatedAt: ago(25 * MIN),
   },
-  { id: "n3", text: "Tell Priya the key-rotation PR is blocked on the limiter landing first.", host: PEER, createdAt: ago(3 * HOUR), updatedAt: ago(3 * HOUR) },
+  { id: "n3", text: "Can I run the e2e suite 25 times to catch the flake? About 20 minutes of CI.", host: PEER, sessionId: "d2", sessionTitle: "flaky e2e", createdAt: ago(3 * HOUR), updatedAt: ago(3 * HOUR) },
 ];
 
 export const config: HenryConfig = {

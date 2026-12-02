@@ -28,10 +28,9 @@ export interface UiState {
   /** Every connected machine's open topics (daemon/topics.ts), a peer's tagged `peer`. */
   topics: Topic[];
   usage: Usage;
-  /** Your notes (daemon/notes.ts), the same on every paired machine; removed ones are dropped. */
+  /** What sessions need from you (daemon/notes.ts), the same on every paired machine; removed
+   * and answered ones are dropped. */
   notes: Note[];
-  /** The last "fill from sessions" on each machine, by machine name. */
-  noteFill: Record<string, NoteFill>;
   config: HenryConfig | null;
   /** The daemon has no user-chosen reposRoot yet; the setup modal blocks until it does. */
   firstRun: boolean;
@@ -72,7 +71,6 @@ let state: UiState = {
   topics: [],
   usage: { perSession: {}, updatedAt: 0 },
   notes: [],
-  noteFill: {},
   config: null,
   firstRun: false,
   host: null,
@@ -301,11 +299,6 @@ function handle(m: ServerMessage): void {
     case "usage:session":
       setState({ usage: { ...state.usage, updatedAt: Math.max(state.usage.updatedAt, m.updatedAt), perSession: { ...state.usage.perSession, [m.sessionId]: m.usage } } });
       return;
-    case "notes:filling": {
-      const { type: _t, host, ...rest } = m;
-      setState({ noteFill: { ...state.noteFill, [host]: { ...rest, at: Date.now() } } });
-      return;
-    }
     case "notes:update": {
       const changed = new Map(m.notes.map((n) => [n.id, n]));
       const kept = state.notes.filter((n) => !changed.has(n.id));
@@ -750,8 +743,6 @@ export function suggestionsFor(sessionId: string, s: UiState = state): { topic: 
 
 // ---- notes ----
 
-export type NoteFill = Omit<Extract<ServerMessage, { type: "notes:filling" }>, "type" | "host"> & { at: number };
-
 /** Notes are a queue: the front first, new and put-off notes at the end. */
 export const queueOrder = (a: Note, b: Note) => (a.queuedAt ?? a.createdAt) - (b.queuedAt ?? b.createdAt);
 
@@ -760,17 +751,9 @@ export function deferNote(id: string): void {
   send({ type: "note:defer", id });
 }
 
-/** Every connected machine reads its own sessions and adds what it finds. */
-export function fillNotes(): void {
-  send({ type: "notes:fill" });
-}
-
-export function addNote(text: string, about?: string): void {
-  send({ type: "note:add", text, about });
-}
-
-export function editNote(id: string, text: string): void {
-  send({ type: "note:edit", id, text });
+/** Answer a session's question: the note closes and the answer is typed into that session. */
+export function answerNote(id: string, text: string): void {
+  send({ type: "note:answer", id, text });
 }
 
 /** `removed: false` brings a removed note back (undo). */

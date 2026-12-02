@@ -58,11 +58,9 @@ export type ClientMessage =
   | { type: "topic:coordinator"; topicId: string }
   /** Close the topic: its coordinator exits and its sessions are in no topic. */
   | { type: "topic:close"; topicId: string }
-  /** A note, about the session you were looking at (`about`, a session id, on any machine) or
-   * about nothing in particular. Not `sessionId`: a note is kept everywhere, not routed to the
-   * session's machine. */
-  | { type: "note:add"; text: string; about?: string }
-  | { type: "note:edit"; id: string; text: string }
+  /** Answer a session's question from the list: the note closes, and the session's machine types
+   * the answer into the session between its turns. */
+  | { type: "note:answer"; id: string; text: string }
   /** Not now: the note goes to the end of the list. */
   | { type: "note:defer"; id: string }
   /** Remove a note, or bring a removed one back (`removed: false`, the undo). */
@@ -70,9 +68,6 @@ export type ClientMessage =
   /** Daemon to daemon only: notes the sender holds. The receiver keeps whichever copy of each
    * changed later and passes on what that changed. */
   | { type: "notes:merge"; notes: Note[] }
-  /** Ask the model for notes from what sessions did since they were last checked. A window's
-   * request runs here and on every machine this daemon dials; a peer's runs here only. */
-  | { type: "notes:fill" }
   | { type: "repo:diff"; sessionId: string; repoPath: string }
   | { type: "state:request" };
 
@@ -121,10 +116,8 @@ export type ServerMessage =
   | { type: "usage:update"; usage: Usage }
   /** One session's row changed. What a window gets many times a minute, so it is one row, not the table. */
   | { type: "usage:session"; sessionId: string; usage: SessionUsage; updatedAt: number }
-  /** Notes that changed here: added, edited, removed (`deleted`) or learned from a peer. */
+  /** Notes that changed here: asked, answered or removed (`deleted`), or learned from a peer. */
   | { type: "notes:update"; notes: Note[] }
-  /** How a fill is going on one machine. `checked` sessions had something new; `added` notes came of it. */
-  | { type: "notes:filling"; host: string; state: "running" | "done" | "failed"; checked?: number; added?: number; error?: string }
   /** The whole list: a handful of rows, changed by hand or by a coordinator. */
   | { type: "topics:update"; topics: Topic[] }
   | { type: "repo:diff"; sessionId: string; repoPath: string; diff: string; baseline: string }

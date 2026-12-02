@@ -31,7 +31,7 @@ is waiting on you, and what the others changed. That is the whole problem it sol
 Skip it if you run one session at a time in one repo, or if tmux already does the job.
 
 Everything is local. The exceptions are `gh pr list` for PR counts, model calls you ask for
-(voice, "fill from sessions", PR cards), and machines you paired on your own tailnet.
+(voice, PR cards), and machines you paired on your own tailnet.
 
 ## What it looks like
 
@@ -56,7 +56,7 @@ tab, so drag to split, stack or float, and "reset layout" puts back the picture 
     <td>Flags: a commit straight onto <code>main</code>, with the rule and the command behind it. The red chip is a session asking for you by name.</td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/notes.webp"><img src="docs/screenshots/notes.webp" alt="The Notes tab: what to keep in mind, this session's note first, the others with the session they are about"></a></td>
+    <td><a href="docs/screenshots/notes.webp"><img src="docs/screenshots/notes.webp" alt="The Needs you tab: questions sessions are waiting on, with options to click, and reminders, for the topic in view"></a></td>
     <td><a href="docs/screenshots/diff.webp"><img src="docs/screenshots/diff.webp" alt="A repo's diff against the session's baseline, opened from the files tree"></a></td>
   </tr>
   <tr>

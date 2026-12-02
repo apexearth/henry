@@ -111,11 +111,6 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at INTEGER NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0
 );
--- notes-fill.ts: when a session was last read for notes; only what came after is read again.
-CREATE TABLE IF NOT EXISTS note_checks (
-  session_id TEXT PRIMARY KEY,
-  checked_at INTEGER NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS repo_baselines (
   session_id TEXT NOT NULL,
@@ -157,9 +152,14 @@ for (const col of ["context_tokens", "context_window"]) {
 
 // The overseer's playbook, which notes replaced.
 db.exec("DROP TABLE IF EXISTS playbook");
-if (!(db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).some((c) => c.name === "queued_at")) {
-  db.exec("ALTER TABLE notes ADD COLUMN queued_at INTEGER");
+{
+  const cols = new Set((db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).map((c) => c.name));
+  for (const [col, type] of [["queued_at", "INTEGER"], ["topic_id", "TEXT"], ["options", "TEXT"], ["reminder", "INTEGER"], ["answer", "TEXT"]]) {
+    if (!cols.has(col!)) db.exec(`ALTER TABLE notes ADD COLUMN ${col} ${type}`);
+  }
 }
+// "Fill from sessions", which sessions writing their own notes replaced.
+db.exec("DROP TABLE IF EXISTS note_checks");
 // sessions.host: which machine's daemon owns the session (groundwork for multi-machine).
 // sessions.kind / claude_active: plain terminals next to Claude sessions.
 {
@@ -590,15 +590,28 @@ export function clearTopicSuggestions(sessionId: string): void {
 
 // ---- notes ----
 
-interface NoteRow { id: string; text: string; host: string; session_id: string | null; session_title: string | null; created_at: number; queued_at: number | null; updated_at: number; deleted: number }
+interface NoteRow {
+  id: string; text: string; host: string; session_id: string | null; session_title: string | null; topic_id: string | null;
+  options: string | null; reminder: number | null; answer: string | null; created_at: number; queued_at: number | null; updated_at: number; deleted: number;
+}
 
 function rowToNote(r: NoteRow): Note {
+  let options: string[] | undefined;
+  try {
+    options = r.options ? (JSON.parse(r.options) as string[]) : undefined;
+  } catch {
+    options = undefined;
+  }
   return {
     id: r.id,
     text: r.text,
     host: r.host,
     sessionId: r.session_id ?? undefined,
     sessionTitle: r.session_title ?? undefined,
+    topicId: r.topic_id ?? undefined,
+    options,
+    reminder: r.reminder ? true : undefined,
+    answer: r.answer ?? undefined,
     createdAt: r.created_at,
     queuedAt: r.queued_at ?? undefined,
     updatedAt: r.updated_at,
@@ -607,10 +620,15 @@ function rowToNote(r: NoteRow): Note {
 }
 
 export function putNote(n: Note): void {
-  db.prepare(`INSERT INTO notes (id, text, host, session_id, session_title, created_at, queued_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO notes (id, text, host, session_id, session_title, topic_id, options, reminder, answer, created_at, queued_at, updated_at, deleted)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET text = excluded.text, host = excluded.host, session_id = excluded.session_id, session_title = excluded.session_title,
+      topic_id = excluded.topic_id, options = excluded.options, reminder = excluded.reminder, answer = excluded.answer,
       created_at = excluded.created_at, queued_at = excluded.queued_at, updated_at = excluded.updated_at, deleted = excluded.deleted`)
-    .run(n.id, n.text, n.host, n.sessionId ?? null, n.sessionTitle ?? null, n.createdAt, n.queuedAt ?? null, n.updatedAt, n.deleted ? 1 : 0);
+    .run(
+      n.id, n.text, n.host, n.sessionId ?? null, n.sessionTitle ?? null, n.topicId ?? null, n.options?.length ? JSON.stringify(n.options) : null,
+      n.reminder ? 1 : 0, n.answer ?? null, n.createdAt, n.queuedAt ?? null, n.updatedAt, n.deleted ? 1 : 0,
+    );
 }
 
 export function getNote(id: string): Note | undefined {
@@ -620,15 +638,6 @@ export function getNote(id: string): Note | undefined {
 
 export function listNotes(): Note[] {
   return (db.prepare("SELECT * FROM notes ORDER BY COALESCE(queued_at, created_at)").all() as NoteRow[]).map(rowToNote);
-}
-
-export function noteChecks(): Map<string, number> {
-  const rows = db.prepare("SELECT session_id, checked_at FROM note_checks").all() as { session_id: string; checked_at: number }[];
-  return new Map(rows.map((r) => [r.session_id, r.checked_at]));
-}
-
-export function setNoteCheck(sessionId: string, at: number): void {
-  db.prepare("INSERT INTO note_checks (session_id, checked_at) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET checked_at = excluded.checked_at").run(sessionId, at);
 }
 
 export function pruneNoteTombstones(before: number): number {

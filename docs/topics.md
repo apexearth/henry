@@ -69,6 +69,10 @@ machine checks that it is a member and that the text carries the label, then que
   night. A member on another machine sends its reply over its link (`/api/topic/reply`); the
 topic's machine takes it only from a session it sees in the topic, and names that member's
 machine in the label. A turn you start in a member is yours and sends nothing back.
+- **What needs you goes on your list, not only in the terminal.** Replies land on top of what the
+  coordinator last said to you, so its instructions say to put a decision it is waiting on, or
+  something you must not forget, on your list with `henry_ask` as well, and not to repeat a question
+  a member already put there itself. The list opens on the topic you are in ([notes.md](notes.md)).
 - **Membership changes only when you ask.** A coordinator adds or removes a session when your
   message says to; otherwise it suggests, and the rail shows `→ <topic>?` on that row until you
   accept (it joins) or dismiss it (that suggestion never comes back). Only running Claude

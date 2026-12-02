@@ -69,8 +69,7 @@ function head(s: Session, now: number): string {
   return `"${s.title}" [${s.id.slice(0, 8)}]${kind} ${state} — cwd ${short(s.cwd)}${s.peer ? ` — on ${s.peer}` : ""}`;
 }
 
-/** A few lines per session: who, doing what, asked what, touching which files. notes-fill.ts reads
- * sessions the same way. */
+/** A few lines per session: who, doing what, asked what, touching which files. */
 export function sessionBrief(s: Session, now: number, prompts = 1): string[] {
   const lines = [head(s, now)];
   const repos = repoLine(s);

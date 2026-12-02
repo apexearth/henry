@@ -650,24 +650,26 @@ describe("two daemons", () => {
     wa.close();
   }, 30000);
 
-  test("a note made on either machine is on both, and a removal on one is gone from both", async () => {
+  test("a session's note is on both machines, answered on one and closed on both, and a removal spreads", async () => {
     const wa = await new Win().open(alpha);
-    const wb = await new Win().open(beta);
-    // About beta's session, from a window on alpha: kept on alpha and named after that session.
-    wa.send({ type: "note:add", text: "check the fortress walls", about: betaSession });
-    const made = (await wb.next("notes:update", (m) => m.notes.some((n) => n.text === "check the fortress walls"))).notes[0]!;
-    expect(made.host).toBe("alpha");
-    expect(made.sessionId).toBe(betaSession);
+    const ask = async (args: Record<string, unknown>) =>
+      ((await (await post(beta, `/mcp?as=session&session=${betaSession}`, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "henry_ask", arguments: args } })).json()) as { result: { content: { text: string }[] } }).result.content[0]!.text;
+    // Beta's session asks; a window on alpha sees it, kept as beta's and named after that session.
+    expect(await ask({ text: "check the fortress walls?", options: ["yes", "later"] })).toContain("on the user's list");
+    const made = (await wa.next("notes:update", (m) => m.notes.some((n) => n.text === "check the fortress walls?"))).notes[0]!;
+    expect(made).toMatchObject({ host: "beta", sessionId: betaSession, options: ["yes", "later"] });
     expect(made.sessionTitle).toBe((await state(beta)).sessions.find((s) => s.id === betaSession)!.title);
-    wb.send({ type: "note:add", text: "from beta" });
-    await wa.next("notes:update", (m) => m.notes.some((n) => n.text === "from beta"));
-    wb.send({ type: "note:remove", id: made.id, removed: true });
-    await wa.next("notes:update", (m) => m.notes.some((n) => n.id === made.id && n.deleted));
-    for (const d of [alpha, beta]) {
-      expect(((await state(d)).notes ?? []).filter((n) => !n.deleted).map((n) => n.text)).toEqual(["from beta"]);
-    }
+    // Answered on alpha: closed there, and the change reaches beta, whose session it is.
+    wa.send({ type: "note:answer", id: made.id, text: "yes" });
+    await waitFor("answer on beta", async () => ((await state(beta)).notes ?? []).find((n) => n.id === made.id && n.deleted && n.answer === "yes"));
+
+    expect(await ask({ text: "the gate is open", fyi: true })).toContain("on the user's list");
+    const fyi = (await wa.next("notes:update", (m) => m.notes.some((n) => n.text === "the gate is open"))).notes[0]!;
+    expect(fyi.reminder).toBe(true);
+    wa.send({ type: "note:remove", id: fyi.id, removed: true });
+    await waitFor("removal on beta", async () => ((await state(beta)).notes ?? []).find((n) => n.id === fyi.id && n.deleted));
+    for (const d of [alpha, beta]) expect(((await state(d)).notes ?? []).filter((n) => !n.deleted)).toEqual([]);
     wa.close();
-    wb.close();
   }, 30000);
 
   test("re-pointing a peer redials the new address without pairing again", async () => {

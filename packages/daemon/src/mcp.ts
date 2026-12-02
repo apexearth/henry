@@ -7,8 +7,8 @@
  * gets the narrow set and nothing else. The overseer's own client connects without it and may
  * have the wide set, where one process pays the cost once.
  *
- * Read-only over Henry's state, with three exceptions: `henry_attention` writes nothing but a
- * message addressed to the user, `henry_fetch_file` (transfer.ts) copies a file from a paired
+ * Read-only over Henry's state, with four exceptions: `henry_attention` and `henry_ask`
+ * (notes.ts) write nothing but messages addressed to the user, `henry_fetch_file` (transfer.ts) copies a file from a paired
  * machine onto this one for the session that asked, and `henry_message` (messages.ts) puts a
  * labelled message in another session's input, here or on a paired machine, once its turn is
  * over. A session cannot otherwise type into another, and it cannot change Henry's config.
@@ -26,6 +26,7 @@ import { config, expandHome } from "./config";
 import * as db from "./db";
 import * as git from "./git";
 import * as messages from "./messages";
+import { askTool } from "./notes";
 import { sessions } from "./sessions";
 import * as transfer from "./transfer";
 import { pathsOf, WRITE_TOOLS } from "./written";
@@ -74,7 +75,7 @@ const activityTool: ToolDef = {
 const attentionTool: ToolDef = {
   name: "henry_attention",
   description:
-    "Ask the user to come to this session now, for something that goes stale without them: a code about to expire, a deploy or release window, a destructive step you want confirmed before you take it. Henry shows the message in the rail and topbar of every window it has open. Do not use it for ordinary questions — ending your turn already tells Henry the session is waiting for them.",
+    "Ask the user to come to this session now, for something that goes stale without them: a code about to expire, a deploy or release window, a destructive step you want confirmed before you take it. Henry shows the message in the rail and topbar of every window it has open. Do not use it for ordinary questions: those go on the user's list with henry_ask.",
   inputSchema: {
     type: "object",
     properties: {
@@ -88,9 +89,9 @@ const attentionTool: ToolDef = {
 };
 
 /** Everything Henry exposes. The chat client gets this list; today it is the session list. */
-const ALL_TOOLS: ToolDef[] = [activityTool, attentionTool];
+const ALL_TOOLS: ToolDef[] = [activityTool, attentionTool, askTool];
 /** What a hosted session gets. Adding to this taxes every request of every session. */
-const SESSION_TOOLS: ToolDef[] = [activityTool, attentionTool];
+const SESSION_TOOLS: ToolDef[] = [activityTool, attentionTool, askTool];
 
 export type Audience = "session" | "full";
 

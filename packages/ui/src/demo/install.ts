@@ -100,31 +100,12 @@ class DemoSocket {
         this.push({ type: "session:update", session: { ...s } });
         return;
       }
-      case "note:add": {
-        const s = world.sessions.find((x) => x.id === m.about);
-        const now = Date.now();
-        const note = { id: crypto.randomUUID(), text: m.text.trim(), host: world.HOST, sessionId: s?.id, sessionTitle: s?.title, createdAt: now, updatedAt: now };
-        world.notes.push(note);
-        this.push({ type: "notes:update", notes: [note] });
-        return;
-      }
-      case "notes:fill": {
-        this.push({ type: "notes:filling", host: world.HOST, state: "running" });
-        setTimeout(() => {
-          const now = Date.now();
-          const note = { id: crypto.randomUUID(), text: "flaky e2e is waiting on you to allow a 25× playwright run.", host: world.HOST, sessionId: "d2", sessionTitle: "flaky e2e", createdAt: now, updatedAt: now };
-          world.notes.push(note);
-          this.push({ type: "notes:update", notes: [note] });
-          this.push({ type: "notes:filling", host: world.HOST, state: "done", checked: 3, added: 1 });
-        }, 1200);
-        return;
-      }
-      case "note:edit":
+      case "note:answer":
       case "note:defer":
       case "note:remove": {
         const n = world.notes.find((x) => x.id === m.id);
         if (!n) return;
-        if (m.type === "note:edit") n.text = m.text.trim();
+        if (m.type === "note:answer") Object.assign(n, { answer: m.text.trim(), deleted: true });
         else if (m.type === "note:defer") n.queuedAt = Date.now();
         else n.deleted = m.removed || undefined;
         n.updatedAt = Date.now();

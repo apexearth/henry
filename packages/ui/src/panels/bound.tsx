@@ -6,7 +6,7 @@ import { NotesPanel } from "./Notes";
 import { UsagePanel } from "./Usage";
 import { useHistory } from "../history";
 import { showSession } from "../dock";
-import { addNote, deferNote, editNote, fillNotes, markFlagsRead, removeNote, setActive, useStore } from "../ws";
+import { answerNote, deferNote, markFlagsRead, removeNote, setActive, useStore } from "../ws";
 
 /** The active session's flags, and how many of them are unread (the dock tab's badge). */
 export function useSessionFlags() {
@@ -27,17 +27,15 @@ export function BoundNotes() {
   const notes = useStore((s) => s.notes);
   const sessions = useStore((s) => s.sessions);
   const host = useStore((s) => s.host);
-  const fill = useStore((s) => s.noteFill);
+  const topics = useStore((s) => s.topics);
   return (
     <NotesPanel
-      fill={fill}
-      onFill={fillNotes}
       notes={notes}
       sessions={sessions}
+      topics={topics}
       activeId={active}
       host={host}
-      onAdd={addNote}
-      onEdit={editNote}
+      onAnswer={answerNote}
       onRemove={removeNote}
       onDefer={deferNote}
       onOpenSession={(id) => {

@@ -27,7 +27,7 @@ const TABS = [
   // On a phone the terminal is a porthole; the conversation is much easier to read here.
   { id: "history", title: "history", body: BoundHistory },
   { id: "flags", title: "flags", body: BoundFlags },
-  { id: "notes", title: "notes", body: BoundNotes },
+  { id: "notes", title: "needs you", body: BoundNotes },
   { id: "usage", title: "usage", body: BoundUsage },
   // Settings is a modal on a desk; here it is the last tab, so it opens where the sheet is.
   { id: "settings", title: "⚙", body: MobileSettings },

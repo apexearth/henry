@@ -1,32 +1,42 @@
-# Notes
+# Notes: what sessions need from you
 
-The few things you must not lose track of while switching between sessions. `daemon/src/notes.ts`
-keeps them, `notes-fill.ts` fills them from sessions, `ui/src/panels/Notes.tsx` shows them.
+A session's terminal is a poor place to leave a question. In a coordinator, members' replies land
+on top of it; in any session, the next message buries it, and an unseen question is never answered.
+So sessions put what they need from you on a list that does not scroll. `daemon/notes.ts` keeps it
+and serves `henry_ask`, `ui/src/panels/Notes.tsx` shows it as the "Needs you" tab.
 
-- **A note is a line you keep until you tick it off.** The Notes tab (its count is on the tab) adds
-  one with Enter, edits one on double-click and removes one with ✓, with an undo for a few seconds.
-  Nothing expires a live note: it goes when you say it no longer matters.
+- **Sessions write the notes, not you.** `henry_ask(text, options?, fyi?, done?)` adds a question
+  or decision the session is waiting on, with up to six options, or with `fyi` a reminder: something
+  you must not forget, with nothing to answer. Every hosted session and every coordinator has it.
+  The same words twice is one note, and a session has at most six open.
+- **A note stays until it is dealt with.** Nothing expires one. It goes when you answer it, when you
+  tick it off (✓, with an undo for a few seconds), or when its session withdraws it with `done`.
+- **Answering from the list types the answer into the session.** An option's button or the text
+  box closes the note and puts `[your answer to "<question>" (henry_ask <id>)] <answer>` in that
+  session's input, submitted between its turns through the same queue as messages and a
+  coordinator's prompts (`topics.queueText`), waking it if it is asleep. If it cannot go in, the
+  note opens again rather than the answer being lost. A note whose session is not running offers
+  no answer box, only ✓.
+- **Answering in the session works too.** While a session has notes open, each prompt you send it
+  carries them in the `UserPromptSubmit` hook's added context, with the instruction to call
+  `henry_ask` with `done` for one the prompt settles. So typing "squash it" into the coordinator
+  clears "squash or merge?".
 - **The list is a queue, worked from the top.** A new note joins the end, and "later" sends one
-  behind everything already there; the move is a change like an edit and reaches every machine.
-- **A note written while looking at a session is about that session**, unless you untick "about".
-  While you are in that session its notes come first, in their queue order; anywhere else the note carries the session's
-  name as a chip that takes you back to it. The title is stored with the note, so it still reads
-  right after the session is gone or while its machine is offline.
-- **Every paired machine holds the same list.** Each daemon keeps all notes, not only its own, in
-  SQLite. When a link comes up both sides send everything they hold, and after that every change
-  goes to every connected peer, whichever side dialed. Of two copies of one note the one changed
-  later wins, with a removal counting as a change and a fixed tie-break, so machines that saw the
-  same changes in any order agree. A change that changes nothing here is not passed on, which is
-  what ends the echo. Removed notes stay as tombstones for 90 days so a machine that was away
-  learns they are gone; one away for longer can bring a removed note back.
-- **Notes spread past the machine they were written on.** Unlike sessions and topics, a note is
-  yours, not a machine's: a machine gets every note the machines it is paired with hold. A peer's
-  notes are checked for shape before they are stored.
-- **"Fill from sessions" asks the model for notes, only when pressed.** Each machine reads its own
-  running Claude sessions the way a coordinator does (prompts asked, repos, files written, the last
-  reply; never source or diffs), with the notes already kept so it does not repeat them, and adds
-  at most two per session. A session is read again only after it has done something since it was
-  last read, so a second press right away costs nothing. A window's press runs on its machine and
-  on every machine that machine dials; a machine that only dials and never listens is reached only
-  from its own window. One model call per machine per press, never on a timer.
-- **Voice sees the notes** in its context, so "what was I keeping in mind?" can be asked out loud.
+  behind everything already there; the move is a change like an answer and reaches every machine.
+- **It shows the topic you are in.** The tab opens on the notes of sessions in the active session's
+  topic (a session's live topic, else the one it was in when it asked), since a coordinator's
+  questions and its members' belong together; "this session" and "all" narrow or widen it. The
+  active session's notes come first. Elsewhere a note carries its session's name as a chip that
+  takes you there; the title is stored with the note, so it reads right after the session is gone.
+  A coordinator's notes are named after its topic.
+- **Every paired machine holds the same list.** Each daemon keeps all notes in SQLite. When a link
+  comes up both sides send everything they hold, and after that every change goes to every
+  connected peer, whichever side dialed. Of two copies of one note the one changed later wins, with
+  a removal counting as a change and a fixed tie-break, so machines that saw the same changes in any
+  order agree. A change that changes nothing here is not passed on, which is what ends the echo.
+  Removed notes stay as tombstones for 90 days so a machine that was away learns they are gone. A
+  peer's notes are checked for shape before they are stored.
+- **An answer travels as a change to the note.** It can be given in any window; the machine of the
+  session that asked (`host`) is the one that types it in, when the answered copy reaches it. A
+  machine that was offline types it in when its link comes back.
+- **Voice sees the list** in its context, so "what is waiting on me?" can be asked out loud.

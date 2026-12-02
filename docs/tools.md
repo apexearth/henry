@@ -2,7 +2,7 @@
 
 Henry hosts 3–4 sessions that share repos, which makes it a multi-agent system whether or not
 it is described as one. The question is the shape. Sessions may *read* what their neighbours
-are doing, *call the user*, and *message each other*, here or on a paired machine, in words
+are doing, *call the user*, *put questions on the user's list*, and *message each other*, here or on a paired machine, in words
 labelled as theirs and typed where the user sees them; on a machine paired with others they may
 also copy a file from one of them. A session cannot otherwise type into another, and it cannot
 change Henry's config, so the rail and the terminals stay a truthful record of who said what. A
@@ -21,8 +21,8 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
 - **A tool definition is a tax on every request of every session**, since it rides in the
   system prompt all day (measured: 127 tokens for `henry_activity`). So the server serves
   **two tool lists**. `?as=session` (what `launch-mcp.json` points at) is the narrow one:
-  `henry_activity`, `henry_attention`, `henry_sessions` and `henry_message`, and adding one
-  more has to be worth the same cost in all four sessions. `henry_fetch_file` is listed only on
+  `henry_activity`, `henry_attention`, `henry_ask`, `henry_sessions` and `henry_message`, and
+  adding one more has to be worth the same cost in all four sessions. `henry_fetch_file` is listed only on
   a machine paired with another, so a lone machine's sessions never carry it. A client that connects without it
   gets the wide list, where one process pays once; that is where tools for Henry's own model calls would go.
   A caller that is a topic's coordinator gets its own five in place of the two message tools, decided by the
@@ -43,9 +43,8 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   writes is a message addressed to the user: *come to this session*. It exists for the thing that
   goes stale — an expiring code, a deploy window, a destructive step worth confirming first —
   which is why an ask carries a **deadline** (default 30 min) and Henry drops it when the deadline
-  passes. A session that merely wants the user *eventually* already has the rail, where a finished
-  turn reads as "your move"; the tool's description says so, because the failure mode is a session
-  that asks for every question.
+  passes. A question that can wait goes on the user's list with `henry_ask` instead; the tool's
+  description says so, because the failure mode is a session that interrupts for every question.
   It never blocks the session: `wait` (seconds) is the caller's own choice to hold the call open
   until the user arrives, and it comes back either way, saying which happened. It is capped at 55
   seconds because Claude Code gives up on an MCP tool call at 60 (verified 2026-09-04: a tool that
@@ -54,6 +53,10 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   answer also says how many windows are open, since an ask nobody can see is worth knowing about.
   Three open asks per session is the cap, the same words twice is one ask, and `done` withdraws
   one — a session that stops needing the user says so rather than leaving noise in the topbar.
+- **`henry_ask(text, options?, fyi?, done?)`** puts a question the session is waiting on, or a
+  reminder, on the user's list, where nothing that lands in the terminal afterwards can bury it.
+  No deadline and no interruption: it is the quiet counterpart of `henry_attention`, answered from
+  the list or in the session, and withdrawn by the session with `done` ([notes.md](notes.md)).
 - **`henry_fetch_file(from, path, to?, overwrite?)`** copies a file from a paired machine onto
   this one, for sessions working together across machines (`daemon/src/transfer.ts`). `from` is
   the machine, or a session on it (title or id), whose working directory a relative `path` is

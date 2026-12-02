@@ -72,7 +72,7 @@ function HistoryDock() {
 function NotesDock({ api }: IDockviewPanelProps) {
   const count = useStore((s) => s.notes.length);
   useEffect(() => {
-    api.setTitle(count ? `Notes (${count})` : "Notes");
+    api.setTitle(count ? `Needs you (${count})` : "Needs you");
   }, [api, count]);
   return <div className="dock-body"><BoundNotes /></div>;
 }

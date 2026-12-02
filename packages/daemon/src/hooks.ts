@@ -11,6 +11,7 @@ import * as activity from "./activity";
 import * as db from "./db";
 import * as engagement from "./engagement";
 import * as git from "./git";
+import * as notes from "./notes";
 import * as rules from "./rules";
 import { broadcast } from "./server";
 import { sessions } from "./sessions";
@@ -21,7 +22,8 @@ export interface IngestResult {
   event?: HenryEvent;
   flag?: Flag;
   /** Text for Claude Code to add to the prompt being submitted: the session's topic, when it
-   * changed since its last prompt (topics.ts). Only ever set on UserPromptSubmit. */
+   * changed since its last prompt (topics.ts), and its notes still open on your list (notes.ts).
+   * Only ever set on UserPromptSubmit. */
   context?: string;
 }
 
@@ -162,6 +164,12 @@ function ingestHookInner(body: HookBody): IngestResult {
       topics.onPrompt(session.id, str(payload.prompt) ?? "");
     } catch (e) {
       console.error("[hook] topic context failed:", e);
+    }
+    try {
+      const open = notes.reminderFor(session.id);
+      if (open) result.context = result.context ? `${result.context}\n\n${open}` : open;
+    } catch (e) {
+      console.error("[hook] notes reminder failed:", e);
     }
   }
   // stop_hook_active: Claude stopping again because another Stop hook sent it back; the turn the

@@ -1,18 +1,31 @@
 /**
- * Notes: the few things you want to keep in mind while switching between sessions.
+ * Notes: what sessions need from you, on a list that does not scroll away.
  *
- * Every paired machine holds the whole list, not just its own notes, so a window anywhere shows
- * the same notes even while the machine one was written on is asleep. Machines compare notes
- * whenever a link comes up and pass on every change after that; of two copies of one note, the
- * one changed later wins (a removal is a change). Removed notes stay as tombstones for
- * TOMBSTONE_DAYS so a machine that was offline learns they are gone rather than bringing them
- * back. A note is yours, not a session's, so unlike sessions and topics it does spread past the
- * machine it came from: a machine paired with this one gets every note this one has.
+ * A session's terminal is a poor place to leave a question: in a coordinator, members' replies
+ * land on top of it, and in any session the next message buries it. So a session puts what it is
+ * waiting on, or what you must not forget, on this list with `henry_ask`, and it stays until it
+ * is dealt with. You answer from the list (the answer is typed into the session between its
+ * turns and the note closes) or in the session itself, which then withdraws the note; while it
+ * has notes open, each prompt you send it reminds it which ones (`reminderFor`).
+ *
+ * Every paired machine holds the whole list, so a window anywhere shows the same notes even while
+ * the machine one was written on is asleep. Machines compare notes whenever a link comes up and
+ * pass on every change after that; of two copies of one note, the one changed later wins (a
+ * removal is a change). An answer is such a change, and the machine of the session that asked is
+ * the one that types it in, whichever window it was given in. Removed notes stay as tombstones
+ * for TOMBSTONE_DAYS so a machine that was offline learns they are gone rather than bringing
+ * them back.
  */
-import type { Note, ServerMessage } from "@henry/shared";
+import type { Note, ServerMessage, Session } from "@henry/shared";
 import * as db from "./db";
+import type { CallContext, ToolDef } from "./mcp";
 
-export const MAX_TEXT = 2_000;
+export const MAX_TEXT = 500;
+export const MAX_ANSWER = 2_000;
+const MAX_OPTIONS = 6;
+const MAX_OPTION = 80;
+/** Per session. A session with this many open has asked enough; it needs answers, not room. */
+export const MAX_OPEN_PER_SESSION = 6;
 /** Longer than any sensible absence; a machine away for longer may bring a removed note back. */
 export const TOMBSTONE_DAYS = 90;
 
@@ -26,9 +39,32 @@ export function setOutputs(broadcast: (msg: ServerMessage) => void, toLinks: (no
   push = toLinks;
 }
 
+export interface Deps {
+  /** This machine's name. */
+  me(): string;
+  /** A session running here, by id. */
+  session(id: string): Session | undefined;
+  /** How the list names a session: a coordinator by its topic. */
+  title(s: Session): string;
+  /** Type text into a session here between its turns, and submit it. */
+  queue(to: Session, text: string): { ok: true } | { ok: false; reason: string };
+}
+
+const none: Deps = { me: () => "", session: () => undefined, title: (s) => s.title, queue: () => ({ ok: false, reason: "not wired" }) };
+let deps = none;
+
+/** server.ts wires the sessions and the input queue; tests a fake. */
+export function setDeps(d: Partial<Deps> | null): void {
+  deps = d ? { ...none, ...d } : none;
+}
+
 /** Every note, removed ones included, in list order (the front of the queue first). */
 export function list(): Note[] {
   return db.listNotes();
+}
+
+export function openFor(sessionId: string): Note[] {
+  return list().filter((n) => !n.deleted && n.sessionId === sessionId);
 }
 
 function changed(notes: Note[]): void {
@@ -37,21 +73,79 @@ function changed(notes: Note[]): void {
   push(notes);
 }
 
-export function add(text: string, host: string, about?: { id: string; title: string }): Note | undefined {
-  const t = text.trim().slice(0, MAX_TEXT);
-  if (!t) return undefined;
-  const now = Date.now();
-  const note: Note = { id: crypto.randomUUID(), text: t, host, sessionId: about?.id, sessionTitle: about?.title, createdAt: now, updatedAt: now };
+const oneLine = (s: string, max: number) => {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping controls is the point
+  const t = s.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  return t.length > max ? t.slice(0, max - 1) + "…" : t;
+};
+
+export interface AskInput {
+  text: string;
+  options?: string[];
+  reminder?: boolean;
+}
+
+export type AskResult = { ok: true; note: Note; already?: boolean } | { ok: false; reason: string };
+
+/** A session puts something on your list. */
+export function ask(s: Session, input: AskInput, now = Date.now()): AskResult {
+  const text = oneLine(input.text, MAX_TEXT);
+  if (!text) return { ok: false, reason: "text is required: the question, or what the user must not forget" };
+  const options = input.reminder ? [] : [...new Set((input.options ?? []).map((o) => oneLine(String(o), MAX_OPTION)).filter(Boolean))].slice(0, MAX_OPTIONS);
+  const mine = openFor(s.id);
+  // The same words twice is a retry, not a second note.
+  const same = mine.find((n) => n.text === text);
+  if (same) return { ok: true, note: same, already: true };
+  if (mine.length >= MAX_OPEN_PER_SESSION) {
+    return { ok: false, reason: `${mine.length} notes from this session are already open; withdraw one that is settled (done:"<id>") first` };
+  }
+  let id = crypto.randomUUID().slice(0, 6);
+  while (db.getNote(id)) id = crypto.randomUUID().slice(0, 6);
+  const note: Note = {
+    id,
+    text,
+    host: deps.me(),
+    sessionId: s.id,
+    sessionTitle: deps.title(s),
+    topicId: s.topicId ?? undefined,
+    options: options.length ? options : undefined,
+    reminder: input.reminder || undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
   db.putNote(note);
   changed([note]);
+  return { ok: true, note };
+}
+
+/** The session says a note of its own is settled. */
+export function withdraw(id: string, sessionId: string): Note | string {
+  const prev = db.getNote(id);
+  if (!prev || prev.deleted) return `no open note "${id}"; it was answered or removed already.`;
+  if (prev.sessionId !== sessionId) return `"${id}" is another session's note; leave it alone.`;
+  return touch({ ...prev, deleted: true });
+}
+
+/** You answered from the list: the note closes, and the asking session's machine types it in. */
+export function answer(id: string, raw: string): Note | undefined {
+  const prev = db.getNote(id);
+  const text = oneLine(raw, MAX_ANSWER);
+  if (!prev || prev.deleted || !text || !prev.sessionId) return undefined;
+  const note = touch({ ...prev, answer: text, deleted: true });
+  deliver(note);
   return note;
 }
 
-export function edit(id: string, text: string): Note | undefined {
-  const t = text.trim().slice(0, MAX_TEXT);
-  const prev = db.getNote(id);
-  if (!prev || !t || t === prev.text) return undefined;
-  return touch({ ...prev, text: t });
+/** An answered note reached the machine of the session that asked: type the answer in. If that
+ * cannot happen, the note opens again rather than the answer being lost. */
+function deliver(n: Note): void {
+  if (!n.answer || !n.deleted || !n.sessionId || n.host !== deps.me()) return;
+  const s = deps.session(n.sessionId);
+  const text = `[your answer to "${oneLine(n.text, 160)}" (henry_ask ${n.id})] ${n.answer}`;
+  const r = s ? deps.queue(s, text) : { ok: false as const, reason: "that session is not running" };
+  if (r.ok) return void console.log(`[notes] answer -> ${s!.title} [${s!.id.slice(0, 8)}]`);
+  console.error(`[notes] answer to ${n.id} not delivered: ${r.reason}`);
+  touch({ ...n, answer: undefined, deleted: undefined });
 }
 
 /** Not now: to the end of the list, behind everything already there. */
@@ -62,10 +156,11 @@ export function defer(id: string): Note | undefined {
   return touch({ ...prev, queuedAt: Math.max(Date.now(), last + 1) });
 }
 
+/** You ticked it off (or took that back). */
 export function remove(id: string, removed: boolean): Note | undefined {
   const prev = db.getNote(id);
   if (!prev || !!prev.deleted === removed) return undefined;
-  return touch({ ...prev, deleted: removed || undefined });
+  return touch({ ...prev, deleted: removed || undefined, answer: undefined });
 }
 
 /** Clocks on two machines disagree a little; a change must still beat the copy it changed. */
@@ -84,7 +179,8 @@ export function newer(a: Note, b: Note): boolean {
 }
 
 /** Notes from a peer: keep each that is new here or changed later than ours, and pass those on.
- * What changed nothing goes nowhere, which is what stops two machines echoing a note forever. */
+ * What changed nothing goes nowhere, which is what stops two machines echoing a note forever.
+ * An answer to one of this machine's sessions is typed in here. */
 export function merge(incoming: unknown): Note[] {
   if (!Array.isArray(incoming)) return [];
   const taken: Note[] = [];
@@ -97,6 +193,7 @@ export function merge(incoming: unknown): Note[] {
     taken.push(n);
   }
   changed(taken);
+  for (const n of taken) deliver(n);
   return taken;
 }
 
@@ -106,15 +203,20 @@ function sane(v: unknown): Note | undefined {
   const o = v as Record<string, unknown>;
   const str = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 && x.length <= max ? x : undefined);
   const id = str(o.id, 100);
-  const text = str(o.text, MAX_TEXT);
+  const text = str(o.text, 2_000);
   const host = str(o.host, 200);
   if (!id || !text || !host || typeof o.createdAt !== "number" || typeof o.updatedAt !== "number") return undefined;
+  const options = Array.isArray(o.options) ? o.options.map((x) => str(x, MAX_OPTION)).filter((x): x is string => !!x).slice(0, MAX_OPTIONS) : [];
   return {
     id,
     text,
     host,
     sessionId: str(o.sessionId, 100),
     sessionTitle: str(o.sessionTitle, 300),
+    topicId: str(o.topicId, 100),
+    options: options.length ? options : undefined,
+    reminder: o.reminder === true || undefined,
+    answer: str(o.answer, MAX_ANSWER),
     createdAt: o.createdAt,
     queuedAt: typeof o.queuedAt === "number" ? o.queuedAt : undefined,
     updatedAt: o.updatedAt,
@@ -122,7 +224,54 @@ function sane(v: unknown): Note | undefined {
   };
 }
 
-/** Tombstones past their time. Live notes are never swept: you remove them. */
+/** Tombstones past their time. Live notes are never swept: they are answered or removed. */
 export function prune(now = Date.now()): number {
   return db.pruneNoteTombstones(now - TOMBSTONE_DAYS * 24 * 60 * 60_000);
+}
+
+/** Added to each prompt you send a session that has notes open, so an answer typed in the chat
+ * still clears the note it answers. */
+export function reminderFor(sessionId: string): string | undefined {
+  const open = openFor(sessionId);
+  if (!open.length) return undefined;
+  const lines = open.map((n) => `- [${n.id}] ${n.reminder ? "(to keep in mind) " : ""}${n.text}${n.options ? ` (options: ${n.options.join(" / ")})` : ""}`);
+  return [
+    "Henry: these are still open on the user's list from your henry_ask calls:",
+    ...lines,
+    'If this message answers or settles one, act on it and call henry_ask with done:"<id>" for it. Otherwise leave them; do not mention this list unless asked.',
+  ].join("\n");
+}
+
+// ---- henry_ask ----
+
+export const askTool: ToolDef = {
+  name: "henry_ask",
+  description:
+    "Put a question or decision you are waiting on on the user's list in Henry, where other messages cannot bury it; or, with fyi, something they must not forget. Use it whenever you end a turn needing their decision. Their answer arrives as a prompt; if they answer in the chat instead, call again with done.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: { type: "string", description: "Readable without your terminal in view." },
+      options: { type: "array", items: { type: "string" }, description: "A few short choices, if any." },
+      fyi: { type: "boolean" },
+      done: { type: "string", description: "Id of a note now answered or moot." },
+    },
+  },
+  run: async (args, ctx) => askCall(args, ctx),
+};
+
+export function askCall(args: Record<string, unknown>, ctx: CallContext): string {
+  const s = ctx.sessionId ? deps.session(ctx.sessionId) : undefined;
+  if (!s) return "henry: Henry could not tell which session is calling; the list is for sessions Henry started.";
+  if (typeof args.done === "string" && args.done.trim()) {
+    const r = withdraw(args.done.trim(), s.id);
+    return typeof r === "string" ? `henry: ${r}` : `removed "${r.text}" from the user's list.`;
+  }
+  const options = Array.isArray(args.options) ? args.options.filter((o): o is string => typeof o === "string") : undefined;
+  const r = ask(s, { text: typeof args.text === "string" ? args.text : "", options, reminder: args.fyi === true });
+  if (!r.ok) return `henry: ${r.reason}`;
+  const n = r.note;
+  const head = `${r.already ? "already on" : "on"} the user's list as ${n.id}: "${n.text}"`;
+  if (n.reminder) return `${head}. They tick it off; call again with done:"${n.id}" if it stops mattering.`;
+  return `${head}. Their answer comes to you as a prompt starting [your answer to …]; if they answer in the chat instead, call again with done:"${n.id}". End your turn as usual.`;
 }

@@ -267,17 +267,27 @@ export interface Notice {
   audio?: string;
 }
 
-/** A line you want to keep in mind while switching between sessions (daemon/notes.ts). Every
- * paired machine holds the same list: the newest change to a note wins wherever it was made. */
+/** Something a session needs from you, put on your list with `henry_ask` (daemon/notes.ts): a
+ * question it is waiting on, or something you must not forget. Every paired machine holds the
+ * same list: the newest change to a note wins wherever it was made. */
 export interface Note {
+  /** Short: the session reads it out of the tool's answer and types it back to withdraw the note. */
   id: string;
   text: string;
-  /** The machine it was written on. */
+  /** The machine of the session that wrote it; only that machine delivers an answer. */
   host: string;
-  /** The session it was written about, and that session's title then: the session may be on
-   * another machine, or gone. */
+  /** The session that wrote it, and its title then: the session may be on another machine, or gone. */
   sessionId?: string;
   sessionTitle?: string;
+  /** The topic that session was in when it wrote the note, so the list can show one topic's. */
+  topicId?: string;
+  /** Choices for a question, offered as buttons; a typed answer is always allowed too. */
+  options?: string[];
+  /** Nothing to answer: something to keep in mind, ticked off when it no longer matters. */
+  reminder?: boolean;
+  /** What you answered from the list. Set together with `deleted`; the session's machine types
+   * it into the session when the change reaches it. */
+  answer?: string;
   createdAt: number;
   /** Its place in the list, which is a queue: worked from the top, new and put-off notes join the
    * end. Absent means `createdAt`. */

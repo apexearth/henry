@@ -312,9 +312,6 @@ export class PeerLink {
       case "notes:update":
         this.deps.mergeNotes(m.notes);
         return;
-      case "notes:filling":
-        this.deps.toWindows(m);
-        return;
       case "notify":
         this.deps.toWindows({ type: "notify", notice: { ...m.notice, peer: this.rec.name } });
         return;

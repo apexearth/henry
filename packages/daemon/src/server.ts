@@ -27,7 +27,6 @@ import * as messages from "./messages";
 import * as notify from "./notify";
 import * as announce from "./announce";
 import * as notes from "./notes";
-import * as notesFill from "./notes-fill";
 import * as phone from "./phone";
 import { revealSpec } from "./platform";
 import * as seen from "./seen";
@@ -371,26 +370,16 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
 }
 
 /** Notes are kept on every machine, so nothing here is routed to a peer: the change is made here
- * and spreads (notes.ts). A peer merges and asks for a fill; a window adds, edits, removes and
- * asks for a fill, which every machine this one dials runs on its own sessions too. */
+ * and spreads (notes.ts), and an answer is typed in by the asking session's own machine when the
+ * change reaches it. A peer merges; a window answers, puts off and removes. */
 function noteMessage(client: Client, msg: ClientMessage): void {
-  if (msg.type === "notes:fill") {
-    void notesFill.fill(broadcast);
-    if (!client.fromPeer) for (const l of federation.connectedLinks()) l.send({ type: "notes:fill" });
-    return;
-  }
   if (client.fromPeer) {
     if (msg.type === "notes:merge") notes.merge(msg.notes);
     return;
   }
   switch (msg.type) {
-    case "note:add": {
-      const s = msg.about ? (sessions.get(msg.about) ?? federation.peerSessions().find((x) => x.id === msg.about)) : undefined;
-      notes.add(msg.text, localHost(), s && { id: s.id, title: s.title });
-      return;
-    }
-    case "note:edit":
-      notes.edit(msg.id, msg.text);
+    case "note:answer":
+      notes.answer(msg.id, msg.text);
       return;
     case "note:defer":
       notes.defer(msg.id);
@@ -521,6 +510,15 @@ export async function startServer(): Promise<void> {
   attention.start();
   topics.setBroadcast(broadcast);
   notes.setOutputs(broadcast, federation.pushNotes);
+  notes.setDeps({
+    me: localHost,
+    session: (id) => sessions.get(id),
+    title: (s) => (s.coordinator && s.topicId ? `◆ ${topics.get(s.topicId)?.name ?? s.title}` : s.title),
+    queue: (to, text) => {
+      const r = topics.queueText(to, text, true, 5);
+      return r.ok ? { ok: true } : r;
+    },
+  });
   topics.start();
   restore.start(broadcast);
   sleep.start();
