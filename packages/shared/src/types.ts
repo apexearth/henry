@@ -288,6 +288,8 @@ export interface Note {
   /** Henry took it from the end of the session's turn, not from `henry_ask`: it closes when you
    * next type into that session, which is you answering there. */
   auto?: boolean;
+  /** The end of the message a taken question came from, for what the question leaves out. */
+  detail?: string;
   /** What you answered from the list. Set together with `deleted`; the session's machine types
    * it into the session when the change reaches it. */
   answer?: string;

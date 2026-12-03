@@ -13,8 +13,13 @@ and serves `henry_ask`, `ui/src/panels/Notes.tsx` shows it as the "Needs you" ta
   own. On `Stop`, the closing section of Claude's last message (after its last rule or heading, else
   its last two paragraphs, code blocks left out) is read: if it asks something ("Your call", "should
   I…", "for you to decide", a question mark), the asking paragraph becomes a note, or each listed
-  question its own, with Yes / No buttons when it is a yes-or-no question. "Nothing for you to
-  decide" is not an ask. A turn in which the session called `henry_ask` is left to it. Taken notes
+  question its own, with Yes / No buttons when it is a yes-or-no question; a bare "Which one?"
+  keeps the paragraph before it. The end of the message rides along as the note's detail, behind
+  "more". "Nothing for you to decide" is not an ask. A turn in which the session called `henry_ask`
+  is left to it. A question already open in other words (most of the shorter one's words in the
+  other) is not added again: a coordinator passing on a member's question keeps the member's, and
+  a session asking again replaces its own. Answering one closes its look-alikes from other sessions
+  in the topic, without typing the answer into them. Taken notes
   close when you next type into that session's terminal, since that is you answering there; a
   message from another session landing in it does not close them. When a session is at six, a new
   taken note replaces its oldest taken one.
@@ -25,7 +30,8 @@ and serves `henry_ask`, `ui/src/panels/Notes.tsx` shows it as the "Needs you" ta
   session's input, submitted between its turns through the same queue as messages and a
   coordinator's prompts (`topics.queueText`), waking it if it is asleep. If it cannot go in, the
   note opens again rather than the answer being lost. A note whose session is not running offers
-  no answer box, only ✓.
+  no answer box, only ✓. "need more info" is an answer too: it asks the session to put the question
+  again so it stands on its own, and the turn that does is taken as a new note.
 - **Answering in the session works too.** While a session has `henry_ask` notes open, each prompt you send it
   carries them in the `UserPromptSubmit` hook's added context, with the instruction to call
   `henry_ask` with `done` for one the prompt settles. So typing "squash it" into the coordinator

@@ -93,6 +93,26 @@ export interface AskInput {
   reminder?: boolean;
   /** Taken from the end of a turn (onStop), not asked with the tool. */
   auto?: boolean;
+  /** What surrounds a taken question in its message. */
+  detail?: string;
+}
+
+const MAX_DETAIL = 1_500;
+/** Words too common to tell two questions apart. */
+const STOP = new Set(
+  "the and for you your this that with should would want will can not are was have has from what which whether about into than then there their our ours its i'll i'd yes now just still them they".split(" "),
+);
+const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9']+/g) ?? []).map((w) => w.replace(/'s$/, "")).filter((w) => (w.length >= 3 || /^\d+$/.test(w)) && !STOP.has(w)));
+/** The same question in other words: most of the shorter one's words are in the longer. A
+ * coordinator restating a member's question, or a session asking again, reads like this. */
+export function similar(a: string, b: string): boolean {
+  const A = words(a);
+  const B = words(b);
+  const small = Math.min(A.size, B.size);
+  if (small < 3) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  let both = 0;
+  for (const w of A) if (B.has(w)) both++;
+  return both / small >= 0.6;
 }
 
 export type AskResult = { ok: true; note: Note; already?: boolean } | { ok: false; reason: string };
@@ -102,11 +122,21 @@ export function ask(s: Session, input: AskInput, now = Date.now()): AskResult {
   const text = oneLine(input.text, MAX_TEXT);
   if (!text) return { ok: false, reason: "text is required: the question, or what the user must not forget" };
   const options = input.reminder ? [] : [...new Set((input.options ?? []).map((o) => oneLine(String(o), MAX_OPTION)).filter(Boolean))].slice(0, MAX_OPTIONS);
-  const mine = openFor(s.id);
+  const detail = input.detail?.replace(/[^\S\n]+/g, " ").trim().slice(-MAX_DETAIL);
   // The same words twice is a retry, not a second note.
-  const same = mine.find((n) => n.text === text);
+  const same = openFor(s.id).find((n) => n.text === text);
   if (same) return { ok: true, note: same, already: true };
+  if (input.auto) {
+    // Already on the list in other words: from another session in its topic (a coordinator
+    // passing on a member's question), or one of its own you did not take from a turn.
+    const open = list().filter((n) => !n.deleted && !n.reminder && similar(n.text, text));
+    const kept = open.find((n) => (n.sessionId !== s.id && s.topicId && n.topicId === s.topicId) || (n.sessionId === s.id && !n.auto));
+    if (kept) return { ok: true, note: kept, already: true };
+    // Its own taken question asked again: the newer wording replaces it.
+    for (const n of open) if (n.sessionId === s.id) touch({ ...n, deleted: true });
+  }
   // Taken notes make room for themselves: the oldest taken one is the likeliest to be stale.
+  const mine = openFor(s.id);
   const oldestAuto = mine.filter((n) => n.auto).sort((a, b) => a.createdAt - b.createdAt)[0];
   if (input.auto && mine.length >= MAX_OPEN_PER_SESSION && oldestAuto) touch({ ...oldestAuto, deleted: true });
   else if (mine.length >= MAX_OPEN_PER_SESSION) {
@@ -124,6 +154,7 @@ export function ask(s: Session, input: AskInput, now = Date.now()): AskResult {
     options: options.length ? options : undefined,
     reminder: input.reminder || undefined,
     auto: input.auto || undefined,
+    detail: detail && detail !== text ? detail : undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -147,6 +178,11 @@ export function answer(id: string, raw: string): Note | undefined {
   if (!prev || prev.deleted || !text || !prev.sessionId) return undefined;
   const note = touch({ ...prev, answer: text, deleted: true });
   deliver(note);
+  // The same question taken from another session in the topic is answered with it, so you are
+  // not asked twice and the other session is not handed an answer to a question it relayed.
+  for (const n of list()) {
+    if (!n.deleted && n.auto && n.id !== id && prev.topicId && n.topicId === prev.topicId && similar(n.text, prev.text)) touch({ ...n, deleted: true });
+  }
   return note;
 }
 
@@ -231,6 +267,7 @@ function sane(v: unknown): Note | undefined {
     options: options.length ? options : undefined,
     reminder: o.reminder === true || undefined,
     auto: o.auto === true || undefined,
+    detail: str(o.detail, MAX_DETAIL),
     answer: str(o.answer, MAX_ANSWER),
     createdAt: o.createdAt,
     queuedAt: typeof o.queuedAt === "number" ? o.queuedAt : undefined,
@@ -311,12 +348,20 @@ export function questionsIn(message: string): AskInput[] {
   if (tail.length > TAIL_CHARS) tail = tail.slice(-TAIL_CHARS);
   if (!asks(tail)) return [];
 
+  // The end of the message goes with each question: the options it names, what led up to it.
+  const detail = plain(text).slice(-MAX_DETAIL);
   const items = tail.split("\n").filter((l) => /^\s*(\d+[.)]|[-*•])\s+/.test(l)).map((l) => plain(l.replace(/^\s*(\d+[.)]|[-*•])\s+/, "")));
   const questions = items.filter(asks);
-  if (questions.length >= 2) return questions.slice(0, MAX_TAKEN).map((q) => ({ text: keepEnd(q), options: yesNo(q), auto: true }));
-  // The paragraph that asks, not the whole section around it.
-  const para = plain(tail.split(/\n\s*\n/).filter(asks).at(-1)!.replace(/^#{1,6}\s+/gm, ""));
-  return [{ text: keepEnd(para), options: yesNo(para), auto: true }];
+  if (questions.length >= 2) return questions.slice(0, MAX_TAKEN).map((q) => ({ text: keepEnd(q), options: yesNo(q), auto: true, detail }));
+  // The paragraph that asks, not the whole section around it; a bare "Which one?" keeps the one before.
+  const paras = text
+    .split(/\n\s*\n/)
+    .map((p) => plain(p.replace(/^#{1,6}\s+/gm, "").replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, "")))
+    .filter(Boolean);
+  let at = paras.length - 1;
+  while (at > 0 && !asks(paras[at]!)) at--;
+  const para = paras[at]!.length < 60 && at > 0 ? `${paras[at - 1]} ${paras[at]}` : paras[at]!;
+  return [{ text: keepEnd(para), options: yesNo(paras[at]!), auto: true, detail }];
 }
 
 /** When each session's current turn began, and when it last called henry_ask. */

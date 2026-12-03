@@ -165,7 +165,9 @@ describe("notes", () => {
 describe("taken from the end of a turn", () => {
   test("a closing question is found, with yes/no when it is one", () => {
     const msg = "Traced it to the charger.\n\nThe gap lines up with charging.\n\n---\n**Your call:** should I trace the charging path? It's code reading only.";
-    expect(notes.questionsIn(msg)).toEqual([{ text: "Your call: should I trace the charging path? It's code reading only.", options: ["Yes", "No"], auto: true }]);
+    const [q] = notes.questionsIn(msg);
+    expect(q).toMatchObject({ text: "Your call: should I trace the charging path? It's code reading only.", options: ["Yes", "No"], auto: true });
+    expect(q!.detail).toContain("The gap lines up with charging.");
     expect(notes.questionsIn("Rehearse on pack 2 or the bench pack? I recommend pack 2.")[0]).toMatchObject({ text: "Rehearse on pack 2 or the bench pack? I recommend pack 2." });
   });
 
@@ -202,6 +204,35 @@ describe("taken from the end of a turn", () => {
     expect(notes.ask(s1, { text: "newest?", auto: true }, 99).ok).toBe(true);
     expect(notes.openFor("s1").map((n) => n.text)).not.toContain("q0?");
     expect(notes.openFor("s1")).toHaveLength(notes.MAX_OPEN_PER_SESSION);
+  });
+
+  test("a bare question keeps the paragraph before it", () => {
+    const [q] = notes.questionsIn("Three ways to do the hair:\n\nA, redraw. B, reuse. C, skip.\n\nWhich one?");
+    expect(q!.text).toBe("A, redraw. B, reuse. C, skip. Which one?");
+  });
+
+  test("the same question in other words is one note", () => {
+    const coord = session("c1", { coordinator: true });
+    notes.ask(s1, { text: "Delete the 310 unused face pictures, or keep them for women patrons as an exception?", auto: true });
+    const r = notes.ask(coord, { text: "The 310 unused face pictures: delete them, or keep them for women patrons?", auto: true });
+    expect(r).toMatchObject({ ok: true, already: true });
+    expect(notes.list().filter((n) => !n.deleted)).toHaveLength(1);
+    // Its own question asked again: the newer wording replaces it.
+    notes.ask(s1, { text: "The 310 unused face pictures: delete them all, or keep them for women patrons?", auto: true });
+    expect(notes.openFor("s1").map((n) => n.text)).toEqual(["The 310 unused face pictures: delete them all, or keep them for women patrons?"]);
+    // Different questions stay apart.
+    expect(notes.similar("Should I merge it?", "Should I open a PR?")).toBe(false);
+  });
+
+  test("answering one closes its look-alike from another session in the topic", () => {
+    const coord = session("c1");
+    const a = asked("Hair: redraw the body-only sets, or reuse the old ones?", { auto: true });
+    const b = notes.ask(coord, { text: "Hair for the body-only sets: redraw, or reuse the old ones?", auto: true });
+    expect(b.ok && b.already).toBe(true);
+    // Made before the dedupe could see it, as from a peer: still closed by the answer.
+    notes.merge([peerNote({ id: "c-hair", text: "Hair for the body-only sets: redraw, or reuse old?", sessionId: "c1", topicId: "top1", auto: true })]);
+    notes.answer(a.id, "reuse");
+    expect(notes.list().filter((n) => !n.deleted)).toEqual([]);
   });
 
   test("an answer to a taken note is typed in without a henry_ask id", () => {

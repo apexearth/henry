@@ -22,6 +22,10 @@ export interface NotesPanelProps {
 
 type Scope = "topic" | "session" | "all";
 
+/** Sent as the answer when the question cannot be answered from the list as written; the
+ * session's reply ends on the question again, and that is taken as a new note. */
+const NEED_MORE =
+  "I can't answer this from the Needs you list as written. Ask it again so it stands on its own: what it is about, the options spelled out, and what you recommend.";
 const UNDO_MS = 8_000;
 const SENT_MS = 4_000;
 
@@ -37,6 +41,11 @@ const S = {
     borderLeft: `2px solid ${reminder ? "var(--border)" : "var(--accent)"}`, background: here ? "var(--bg-3)" : "transparent",
   }),
   text: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.4 } as CSSProperties,
+  detail: {
+    whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.4, fontSize: 12, color: "var(--fg-dim)", marginTop: 6,
+    padding: "4px 8px", borderLeft: "2px solid var(--border)", maxHeight: 260, overflowY: "auto",
+  } as CSSProperties,
+  link: { background: "none", border: "none", padding: 0, color: "var(--fg-dim)", fontSize: 11, cursor: "pointer", textDecoration: "underline" } as CSSProperties,
   kind: { fontSize: 10, color: "var(--fg-dim)", textTransform: "uppercase", letterSpacing: 0.5, marginRight: 6 } as CSSProperties,
   options: { display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 } as CSSProperties,
   option: { fontSize: 12, padding: "1px 8px", textAlign: "left" } as CSSProperties,
@@ -69,6 +78,7 @@ export function NotesPanel({ notes, sessions, topics, activeId, host, onAnswer, 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<Note | null>(null);
   const [sent, setSent] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const undoTimer = useRef<ReturnType<typeof setTimeout>>();
   const sentTimer = useRef<ReturnType<typeof setTimeout>>();
   const now = Date.now();
@@ -127,15 +137,21 @@ export function NotesPanel({ notes, sessions, topics, activeId, host, onAnswer, 
             {n.reminder && <span style={S.kind}>keep in mind</span>}
             {n.text}
           </div>
+          {n.detail && expanded[n.id] && <div style={S.detail}>{n.detail}</div>}
           {!n.reminder && live && (
             <>
-              {n.options && (
-                <div style={S.options}>
-                  {n.options.map((o) => (
-                    <button key={o} style={S.option} title={`answer “${o}”`} onClick={() => answer(n, o)}>{o}</button>
-                  ))}
-                </div>
-              )}
+              <div style={S.options}>
+                {n.options?.map((o) => (
+                  <button key={o} style={S.option} title={`answer “${o}”`} onClick={() => answer(n, o)}>{o}</button>
+                ))}
+                <button
+                  style={{ ...S.option, color: "var(--fg-dim)" }}
+                  title="ask the session to put the question again with what you need to decide it"
+                  onClick={() => answer(n, NEED_MORE)}
+                >
+                  need more info
+                </button>
+              </div>
               <textarea
                 style={S.input}
                 rows={1}
@@ -147,6 +163,11 @@ export function NotesPanel({ notes, sessions, topics, activeId, host, onAnswer, 
             </>
           )}
           <div style={S.meta}>
+            {n.detail && (
+              <button style={S.link} onClick={() => setExpanded((e) => ({ ...e, [n.id]: !e[n.id] }))}>
+                {expanded[n.id] ? "less" : "more"}
+              </button>
+            )}
             {title && !inView && (
               <span style={S.chip(!!s)} title={s ? `go to ${title}` : `${title} is not running anywhere connected`} onClick={() => s && onOpenSession(s.id)}>
                 {title}
