@@ -671,10 +671,14 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
   // preflight the daemon never answers.
   if (pathname === "/api/reveal") {
     if (origin !== "local" || req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "forbidden" }, 403);
-    const body = (await readJson(req)) as { path?: unknown };
-    const path = typeof body?.path === "string" && isAbsolute(body.path) ? normalize(body.path) : "";
+    // `~/…` and, given the session's cwd, a relative path too: a path clicked in a terminal.
+    // `dir` asks for a folder only, so a click on a file goes on to its peek.
+    const body = (await readJson(req)) as { path?: unknown; cwd?: unknown; dir?: unknown };
+    const raw = typeof body?.path === "string" ? expandHome(body.path.trim()) : "";
+    const cwd = typeof body?.cwd === "string" && body.cwd ? expandHome(body.cwd) : "";
+    const path = !raw ? "" : isAbsolute(raw) ? normalize(raw) : cwd && isAbsolute(cwd) ? join(cwd, raw) : "";
     const st = path ? statSync(path, { throwIfNoEntry: false }) : undefined;
-    if (!st || (!st.isDirectory() && !st.isFile())) return json({ error: "not found" }, 404);
+    if (!st || (!st.isDirectory() && !st.isFile()) || (body.dir === true && !st.isDirectory())) return json({ error: "not found" }, 404);
     const { command, args, verbatim } = revealSpec(path, st.isFile());
     Bun.spawn([command, ...args], { stdio: ["ignore", "ignore", "ignore"], windowsVerbatimArguments: verbatim });
     return json({ ok: true });

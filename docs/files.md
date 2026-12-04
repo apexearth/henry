@@ -10,7 +10,9 @@ written still finds one: Claude Code breaks long lines itself, so a path that st
 row is tried joined with the path-like piece of the row above or below, longest first; failing
 that, the files whose path ends the same way (longest matching tail wins, case ignored) in the
 session's repos, then every other repo on that machine. One opens; several open ⌘K listing just
-them, keeping the line; none opens ⌘K on the file's name. The peek has its own slim header (path, repo,
+them, keeping the line; none opens ⌘K on the file's name. A clicked path that is a folder
+on this machine (the same wrapped pieces, `~/…` or relative to the cwd) opens in Finder or
+Explorer instead; a peer's session or a phone goes straight to the file search. The peek has its own slim header (path, repo,
 +added −deleted vs baseline, size, ×). A `path:line` reference
 scrolls to and tints that line. One peek at a time: opening another replaces the one in the
 stage, so a run of clicked images never leaves a row of ×s behind. A peek open in the editor

@@ -21,6 +21,17 @@ export function revealFolder(dir: string): void {
   void fetch("/api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dir }) });
 }
 
+/** Opens the first of `candidates` that is a folder on this machine (`~/…`, absolute, or
+ *  relative to `cwd`) in the file manager. False: none is, or this window is not at the machine. */
+export async function openIfFolder(candidates: string[], cwd: string | undefined): Promise<boolean> {
+  if (!onLoopback) return false;
+  for (const path of candidates) {
+    const r = await fetch("/api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, cwd, dir: true }) }).catch(() => null);
+    if (r?.ok) return true;
+  }
+  return false;
+}
+
 /** Shortcut labels for tooltips. */
 export const MOD = isMac ? "⌘" : "Ctrl+";
 export const ARROW_MOD = isMac ? "⌘" : "Alt+";

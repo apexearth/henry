@@ -7,7 +7,7 @@ import { isClaudeSession } from "@henry/shared";
 import { getState, send, subscribePty, useStore } from "./ws";
 import { peekAnywhere } from "./FilePicker";
 import { useRefCard, type RefAt } from "./RefCard";
-import { arrowMod, isMac, mod } from "./platform";
+import { arrowMod, isMac, mod, openIfFolder } from "./platform";
 import { cellBgAlpha, cssVar, isLight, minContrast, onTheme, themeBgRgb, xtermTheme } from "./theme";
 
 interface Props {
@@ -505,7 +505,12 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
             activate: (ev: MouseEvent) => {
               if (!ev.metaKey && !ev.ctrlKey && performance.now() - tapAt > TAP_CLICK_MS) return;
               const cands = pathCandidates(t, y - 1, text, m.index, m[0]);
-              void peekAnywhere(cands, getState().sessions.find((x) => x.id === sessionId)?.cwd, sessionId);
+              const s = getState().sessions.find((x) => x.id === sessionId);
+              // A folder opens in Finder/Explorer, but only one on this machine.
+              void (async () => {
+                if (!s?.peer && (await openIfFolder(cands, s?.cwd))) return;
+                await peekAnywhere(cands, s?.cwd, sessionId);
+              })();
             },
           });
         }
