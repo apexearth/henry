@@ -35,6 +35,8 @@ One line per session on the left: titles, order, grouping, hiding.
   A repo name is coloured by a hash of the name wherever it appears (group headers, row
   sub-labels, the Files tool, the new-session picker), so one repo is one
   colour across grouping modes, restarts and machines; "no repo" and the attention groups stay grey.
+  The list's scrollbar takes its own width on every platform, never a macOS overlay, so it
+  never covers the buttons at a row's right edge.
 - **Hiding is by hand, and always reversible.** Hovering a row or a group header shows a ⊘:
   clicking it takes those sessions out of the list and out of the ⌘1..9 order, killing nothing.
   Hiding is per session, not per row, so a session hidden from one repo group leaves the others

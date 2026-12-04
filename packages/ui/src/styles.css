@@ -113,6 +113,13 @@ input { background: var(--bg); border: 1px solid var(--border); border-radius: 4
 
 .rail { display: flex; flex-direction: column; height: 100%; background: var(--bg-2); min-width: 0; }
 .rail-list { flex: 1; overflow-y: auto; }
+/* A bar that takes its own width, on macOS too: the native overlay one sat on top of each row's
+   × and ⊘, so a trackpad aiming at × grabbed the scrollbar instead. */
+.rail-list::-webkit-scrollbar { width: 8px; background: transparent; }
+.rail-list::-webkit-scrollbar-thumb { background: var(--border); border: 2px solid transparent; border-radius: 6px; background-clip: padding-box; }
+.rail-list::-webkit-scrollbar-thumb:hover { background-color: var(--fg-faint); }
+.rail-list::-webkit-scrollbar-track { background: transparent; }
+.rail-list::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 /* Hiding is by hand, one row or one group at a time, so the count is the only way back. */
 .rail-hidden { flex: none; display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 5px 10px; border-bottom: 1px solid var(--border); color: var(--fg-dim); font-size: 11px; }
 .rail-item { padding: 0 8px 0 6px; height: 26px; cursor: pointer; border-left: 2px solid transparent; display: flex; gap: 6px; align-items: center; white-space: nowrap; }
