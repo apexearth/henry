@@ -371,7 +371,7 @@ export function setMeta(key: string, value: string): void {
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
 }
 
-/** Sessions younger than this stay visible in the rail across a daemon restart. */
+/** Sessions that ended within this stay visible in the rail across a daemon restart. */
 export const SESSION_RESTORE_WINDOW_MS = 24 * 60 * 60_000;
 
 
@@ -693,7 +693,7 @@ export function listBaselines(sessionId: string): RepoBaseline[] {
 export function listLiveBaselines(): RepoBaseline[] {
   const rows = db
     .prepare(`SELECT b.* FROM repo_baselines b JOIN sessions s ON s.id = b.session_id
-              WHERE s.dismissed_at IS NULL AND (s.status != 'exited' OR s.created_at >= ?)
+              WHERE s.dismissed_at IS NULL AND (s.status != 'exited' OR COALESCE(s.ended_at, s.created_at) >= ?)
               ORDER BY b.first_seen`)
     .all(Date.now() - SESSION_RESTORE_WINDOW_MS) as BaselineRow[];
   return rows.map(toBaseline);

@@ -318,8 +318,14 @@ class SessionManager extends EventEmitter<SessionEvents> {
       } else if (!known.has(s.id)) db.updateSession(s.id, { status: "exited" });
     }
     const cutoff = Date.now() - db.SESSION_RESTORE_WINDOW_MS;
-    for (const s of db.listSessions({ limit: 20 })) {
-      if (this.live.has(s.id) || known.has(s.id) || s.createdAt < cutoff) continue;
+    // By when it ended, not when it began: a session that ran for a week and died an hour ago
+    // is the one most wanted back.
+    const endedAt = (s: Session) => s.endedAt ?? s.createdAt;
+    const recent = db.listSessions()
+      .filter((s) => !this.live.has(s.id) && !known.has(s.id) && endedAt(s) >= cutoff)
+      .sort((a, b) => endedAt(b) - endedAt(a))
+      .slice(0, 20);
+    for (const s of recent) {
       if (s.status === "running") s.status = "exited";
       const note = "\x1b[2m[henry] session from a previous daemon run; terminal output was not retained\x1b[0m\r\n";
       this.hold(s.id, { session: s, local: note, external: s.command === "external" });
