@@ -1,5 +1,7 @@
-// henry_sessions and henry_message with the machines faked: who is listed, who a name reaches,
-// what the recipient reads, and the hourly cap. The link is covered by federation.test.ts.
+// henry_sessions, henry_message and henry_mail with the machines faked: who is listed, who a name
+// reaches, and how a message gets in front of its recipient (mail.ts): typed for only when the
+// session is idle, carried by its hooks otherwise, kept until read. The link is covered by
+// federation.test.ts.
 // Run: cd packages/daemon && bun test test/messages.test.ts
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
@@ -12,34 +14,42 @@ const tmp = realpathSync(mkdtempSync(join(tmpdir(), "henry-messages-test-")));
 process.env.HENRY_HOME = join(tmp, "home");
 process.env.HENRY_PORT = "0";
 const messages = await import("../src/messages");
+const mail = await import("../src/mail");
+const db = await import("../src/db");
 
 const s = (id: string, title: string, extra: Partial<Session> = {}) =>
   ({ id, title, cwd: `/work/${title.toLowerCase().replace(/ /g, "-")}`, status: "running", kind: "claude", activity: "waiting", ...extra }) as Session;
 const me = s("me000000-aaaa", "Planner");
 const builder = s("b1110000-aaaa", "Builder");
+const busy = s("a9990000-aaaa", "Busy", { activity: "working" });
 const shell = s("c2220000-aaaa", "zsh", { kind: "shell" });
 const coord = s("d3330000-aaaa", "bridge coordinator", { coordinator: true, topicId: "t1" });
 const gone = s("e4440000-aaaa", "Old", { status: "exited" });
 const macA = s("f5550000-mac", "Reviewer", { peer: "mac", cwd: "/Users/c/code/cto" });
 const macB = s("f6660000-mac", "Builder", { peer: "mac" });
 
-let queued: { to: string; text: string; send: boolean }[] = [];
+let local: Session[] = [];
+let typed: { to: string; text: string; send: boolean }[] = [];
+let untyped: string[] = [];
 let posted: { machine: string; body: Record<string, unknown> }[] = [];
-let answer = (): Response => Response.json({ outcome: "sent" });
+let answer: (() => Response) | undefined = () => Response.json({ outcome: "sent" });
 
 function fake(): void {
-  queued = [];
+  local = [me, builder, busy, shell, coord, gone];
+  typed = [];
+  untyped = [];
   posted = [];
   answer = () => Response.json({ outcome: "sent" });
-  messages.setDepsForTests({
-    local: () => [me, builder, shell, coord, gone],
-    peerSessions: () => [macA, macB],
-    me: () => "desk",
-    queue: (to, text, send) => {
-      queued.push({ to: to.id, text, send });
-      return { ok: true, value: send ? "sent" : "drafted" };
-    },
+  messages.setDepsForTests({ local: () => local, peerSessions: () => [macA, macB], me: () => "desk" });
+  mail.setDepsForTests({
+    local: () => local,
+    type: (to, text, send) => void typed.push({ to: to.id, text, send }),
+    typing: () => false,
+    untype: (id) => void untyped.push(id),
+    input: () => undefined,
+    enter: () => {},
     post: (machine, body) => {
+      if (!answer) return undefined;
       posted.push({ machine, body: body as Record<string, unknown> });
       return Promise.resolve(answer());
     },
@@ -47,7 +57,11 @@ function fake(): void {
 }
 
 const ctx = { sessionId: me.id };
-afterEach(() => messages.setDepsForTests(null));
+const states = (id: string) => db.mailOf(id, 50).map((m) => m.state);
+afterEach(() => {
+  messages.setDepsForTests(null);
+  mail.setDepsForTests(null);
+});
 afterAll(() => rmScratch(tmp));
 
 describe("henry_sessions", () => {
@@ -71,11 +85,55 @@ describe("henry_sessions", () => {
 });
 
 describe("henry_message", () => {
-  test("to a session here: labelled with the sender and where an answer goes, submitted", async () => {
+  test("to an idle session: one short line is typed, and the prompt it fires carries the message", async () => {
     fake();
     const out = await messages.send({ to: "b1110000", text: "is the\nschema done?" }, ctx);
-    expect(queued).toEqual([{ to: builder.id, text: '[message from "Planner" [me000000]; answer it with henry_message to "me000000"] is the schema done?', send: true }]);
-    expect(out).toContain("sent to");
+    expect(out).toContain("is idle, so Henry is handing it over now");
+    expect(typed).toEqual([{ to: builder.id, text: '[mail from "Planner" [me000000]]', send: true }]);
+    // A second one before the line has landed types nothing more.
+    await messages.send({ to: "b1110000", text: "and the tests?" }, ctx);
+    expect(typed).toHaveLength(1);
+    expect(states(builder.id)).toEqual(["waiting", "waiting"]);
+
+    const got = mail.onHook(builder, "UserPromptSubmit", { prompt: typed[0]!.text });
+    expect(got.context).toContain('From "Planner" [me000000], just now:\nis the schema done?');
+    expect(got.context).toContain("and the tests?");
+    expect(got.context).toContain("The line you were sent is Henry telling you it came");
+    expect(states(builder.id)).toEqual(["delivered", "delivered"]);
+    // The line again with nothing waiting says so, and asks for nothing.
+    expect(mail.onHook(builder, "UserPromptSubmit", { prompt: typed[0]!.text }).context).toContain("given it already");
+  });
+
+  test("a prompt of the user's carries what waits, and the line that was going to be typed is taken back", async () => {
+    fake();
+    await messages.send({ to: builder.id, text: "use the new table" }, ctx);
+    const got = mail.onHook(builder, "UserPromptSubmit", { prompt: "carry on with the migration" });
+    expect(got.context).toContain("their prompt comes first");
+    expect(got.context).toContain("use the new table");
+    expect(untyped).toEqual([builder.id]);
+    expect(mail.onHook(builder, "UserPromptSubmit", { prompt: "and then?" })).toEqual({ resumed: false });
+  });
+
+  test("to a working session: nothing is typed; its next tool call carries it, a subagent's does not", async () => {
+    fake();
+    expect(await messages.send({ to: busy.id, text: "the port moved to 9000" }, ctx)).toContain("mid-turn and gets it at its next step");
+    expect(typed).toEqual([]);
+    expect(mail.onHook(busy, "PreToolUse", {})).toEqual({});
+    expect(mail.onHook(busy, "PostToolUse", { agent_id: "sub" })).toEqual({});
+    const got = mail.onHook(busy, "PostToolUse", {});
+    expect(got.context).toContain("came while you work");
+    expect(got.context).toContain("the port moved to 9000");
+    expect(mail.onHook(busy, "PostToolUse", {})).toEqual({ resumed: false });
+  });
+
+  test("mail that is there as a turn ends sends the session back to work, and the next Stop is the turn's own", async () => {
+    fake();
+    await messages.send({ to: busy.id, text: "one more thing" }, ctx);
+    const got = mail.onHook(busy, "Stop", {});
+    expect(got.block).toContain("came as you were finishing");
+    expect(got.block).toContain("one more thing");
+    expect(mail.onHook(busy, "Stop", {})).toEqual({ resumed: true });
+    expect(mail.onHook(busy, "Stop", {})).toEqual({ resumed: false });
   });
 
   test("a name must be exact and only one session's; an id settles it", async () => {
@@ -86,25 +144,70 @@ describe("henry_message", () => {
     await expect(messages.send({ to: coord.id, text: "hi" }, ctx)).rejects.toThrow("no running session");
     await expect(messages.send({ to: me.id, text: "hi" }, ctx)).rejects.toThrow("no running session");
     await expect(messages.send({ to: "builder", text: "  " }, ctx)).rejects.toThrow("required");
-    expect(queued).toEqual([]);
+    expect(typed).toEqual([]);
     await messages.send({ to: "[f6660000]", text: "hi" }, ctx);
     expect(posted).toEqual([{ machine: "mac", body: { from: me.id, fromTitle: "Planner", to: macB.id, text: "hi" } }]);
   });
 
-  test("to a session on a paired machine: that machine's answer is the outcome", async () => {
+  test("to a paired machine: handed over, refused, or kept until the machine is back", async () => {
     fake();
-    expect(await messages.send({ to: "reviewer", text: "look at cto" }, ctx)).toContain('"Reviewer" [f5550000] on mac');
+    expect(await messages.send({ to: "reviewer", text: "look at cto" }, ctx)).toContain('mac has it for "Reviewer" [f5550000] on mac');
     answer = () => Response.json({ error: "no such session running here to message" }, { status: 409 });
     await expect(messages.send({ to: "reviewer", text: "again" }, ctx)).rejects.toThrow("mac: no such session");
+    answer = undefined;
+    expect(await messages.send({ to: "reviewer", text: "later" }, ctx)).toContain("mac is not connected, so Henry keeps this");
+    expect(states(me.id)).toEqual(["waiting", "failed", "handed"]);
+    answer = () => Response.json({ outcome: "queued" });
+    mail.sweep();
+    await Bun.sleep(10);
+    expect(states(me.id)).toEqual(["handed", "failed", "handed"]);
   });
 
-  test("past the hour's cap, what a session is sent waits for the user", async () => {
+  test("past the hour's cap, mail waits for a prompt of the user's", async () => {
     fake();
-    for (let i = 0; i < messages.MESSAGES_PER_HOUR; i++) await messages.send({ to: builder.id, text: `n${i}` }, ctx);
-    expect(queued.every((q) => q.send)).toBe(true);
-    expect(await messages.send({ to: builder.id, text: "one more" }, ctx)).toContain("for the user to send");
-    expect(queued.at(-1)!.send).toBe(false);
-    expect(queued.at(-1)!.text).toEndWith(`one more (held for you to send: ${messages.MESSAGES_PER_HOUR} messages have come to this session in the last hour)`);
+    for (let i = 0; i < mail.MESSAGES_PER_HOUR; i++) {
+      await messages.send({ to: busy.id, text: `n${i}` }, ctx);
+      expect(mail.onHook(busy, "PostToolUse", {}).context).toContain(`n${i}`);
+    }
+    expect(await messages.send({ to: busy.id, text: "one more" }, ctx)).toContain("waits for the user to prompt it");
+    expect(mail.onHook(busy, "PostToolUse", {})).toEqual({ resumed: false });
+    expect(mail.onHook(busy, "Stop", {})).toEqual({ resumed: false });
+    expect(typed).toEqual([]);
+    // Idle now: told once, in a line that is not sent.
+    local = local.map((x) => (x.id === busy.id ? { ...x, activity: "waiting" } : x));
+    mail.sweep();
+    mail.sweep();
+    expect(typed).toHaveLength(1);
+    expect(typed[0]).toMatchObject({ to: busy.id, send: false });
+    expect(typed[0]!.text).toStartWith("[mail held");
+    expect(mail.onHook(busy, "UserPromptSubmit", { prompt: "go on" }).context).toContain("one more");
+  });
+
+  test("a message whose recipient ended comes back to its sender as a notice", async () => {
+    fake();
+    await messages.send({ to: busy.id, text: "are you there?" }, ctx);
+    local = local.map((x) => (x.id === busy.id ? { ...x, status: "exited" } : x));
+    mail.sweep();
+    expect(db.mailOf(busy.id, 5).find((m) => m.to === busy.id)).toMatchObject({ state: "failed", note: "that session ended before reading it" });
+    expect(typed).toEqual([{ to: me.id, text: "[mail from Henry]", send: true }]);
+    const got = mail.onHook(me, "UserPromptSubmit", { prompt: "[mail from Henry]" }).context;
+    expect(got).toContain('your message to "Busy" [a9990000] was not delivered: that session ended before reading it. It said: "are you there?"');
+    expect(got).not.toContain("henry_message");
+  });
+});
+
+describe("henry_mail", () => {
+  test("gives what has not been read, then what was sent and where it stands", async () => {
+    fake();
+    await messages.send({ to: busy.id, text: "first" }, { sessionId: builder.id });
+    await messages.send({ to: me.id, text: "for the planner" }, { sessionId: builder.id });
+    const mine = await messages.mailTool.run({}, ctx);
+    expect(mine).toContain('From "Builder" [b1110000], just now:\nfor the planner');
+    expect(mine).toContain("You have sent nothing.");
+    expect(await messages.mailTool.run({}, ctx)).toContain("No new mail.");
+    const theirs = await messages.mailTool.run({}, { sessionId: builder.id });
+    expect(theirs).toContain('- to "Planner" [me000000], just now, read: for the planner');
+    expect(theirs).toContain('- to "Busy" [a9990000], just now, not read yet: first');
   });
 });
 
@@ -112,16 +215,16 @@ describe("a message from a paired machine", () => {
   test("names the machine it came over and the sender as this machine sees it", () => {
     fake();
     expect(messages.fromPeer("mac", { from: macA.id, fromTitle: "Pretender", to: builder.id, text: "done" })).toEqual({ ok: true, value: "sent" });
-    expect(queued[0]!.text).toBe('[message from "Reviewer" [f5550000] on mac; answer it with henry_message to "f5550000"] done');
+    expect(typed[0]!.text).toBe('[mail from "Reviewer" [f5550000] on mac]');
     // One this machine has no view of keeps its own title, with nothing in it that closes the label.
-    messages.fromPeer("mac", { from: 'zz"] x', fromTitle: 'Odd "one"', to: builder.id, text: "hi" });
-    expect(queued[1]!.text).toBe(`[message from "Odd 'one'" [zzx] on mac; answer it with henry_message to "zzx"] hi`);
+    messages.fromPeer("mac", { from: 'zz"] x', fromTitle: 'Odd "one"', to: busy.id, text: "hi" });
+    expect(mail.onHook(busy, "PostToolUse", {}).context).toContain(`From "Odd 'one'" [zzx] on mac, just now:\nhi`);
   });
 
   test("only to this machine's own running Claude sessions", () => {
     fake();
     for (const to of [macA.id, coord.id, shell.id, gone.id, "nope"]) expect(messages.fromPeer("mac", { from: macA.id, to, text: "hi" }).ok).toBe(false);
     expect(messages.fromPeer("mac", { from: macA.id, to: builder.id }).ok).toBe(false);
-    expect(queued).toEqual([]);
+    expect(typed).toEqual([]);
   });
 });

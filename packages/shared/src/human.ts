@@ -24,10 +24,11 @@ export const BRIDGED = 8;
  * you typed: a background task finishing, a subagent handing back, a monitor firing. They
  * happen while you are asleep, and three of them ten minutes apart would otherwise bill you
  * half an hour at the keyboard. (A `/loop` re-firing its own prompt is indistinguishable
- * from you typing it, and is not caught here.)
+ * from you typing it, and is not caught here.) So does the line Henry types to hand an idle
+ * session its mail.
  */
 export function isSyntheticPrompt(prompt: string | undefined): boolean {
-  return /^\s*<(task-notification|agent-message|system-reminder)\b/.test(prompt ?? "");
+  return /^\s*(<(task-notification|agent-message|system-reminder)\b|\[mail\b)/.test(prompt ?? "");
 }
 
 /** Epoch ms → the minute it falls in (epoch ms, floored). */

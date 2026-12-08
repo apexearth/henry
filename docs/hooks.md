@@ -5,10 +5,13 @@ How Claude Code's hooks, status line and transcript reach the daemon, and what b
 - **Henry never edits `~/.claude/settings.json` on its own.** `henry install`
   merges hooks + statusLine idempotently and preserves everything else.
   `henry uninstall` removes only what it added.
-- **A hook's only answer is a topic's context.** On `UserPromptSubmit`, for a session in a topic
+- **A hook's answer is context, or mail.** On `UserPromptSubmit`, for a session in a topic
   whose brief, notes or members changed since its last prompt, `/hook` replies with
-  `additionalContext` and the script prints it. Every other reply is `{"ok":true}`, which the
-  scripts drop. Nothing Henry answers ever blocks or denies ([topics.md](topics.md)).
+  `additionalContext` and the script prints it ([topics.md](topics.md)). Mail from another session
+  rides the same way, on a prompt or a `PostToolUse`, and on a `Stop` it is a
+  `{"decision":"block"}` whose reason is the mail, which is how Claude Code is told to carry on
+  ([tools.md](tools.md)). Every other reply is `{"ok":true}`, which the scripts drop. Nothing
+  Henry answers ever denies a session something it set out to do.
 
 ## Data flow
 

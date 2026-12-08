@@ -23,6 +23,7 @@ import * as notes from "./notes";
 import { readHistory } from "./history";
 import { askBackend, eventLine, liveSessions, oneLine, safeRepos, sessionDetail, sessionHeader } from "./overseer";
 import { STT_INSTALL_HINT, speakSpec } from "./platform";
+import { speakWarm } from "./voice-warm";
 
 /** Long enough for a held key, short enough that a stuck one cannot fill the disk. */
 export const MAX_CLIP_BYTES = 8 << 20;
@@ -576,8 +577,13 @@ const STOCK_CLIPS = [/^you$/];
 /** A caption for a sound rather than a word: "(dramatic music)", "*sighs*", "♪". */
 const SOUND_CAPTION = /[([*][^)\]*]{0,40}\b(music|applause|laugh\w*|sigh\w*|cough\w*|silence|noise|inaudible|static|beep\w*|wind|breath\w*|clap\w*)\b[^)\]*]{0,40}[)\]*]|[♪♫]+/gi;
 
+const ONLY_CAPTIONS = /^(\s*[*([][^*()[\]]{1,40}[*)\]]\s*)+$/;
+
 /** A transcript without the sentences whisper invents over background noise. */
 export function withoutStockPhrases(text: string): string {
+  // A clip that is nothing but captions, whatever the sound: a chime comes back as "*ding*",
+  // and in talk mode a clip is a turn that gets sent.
+  if (ONLY_CAPTIONS.test(text) || !/[\p{L}\p{N}]/u.test(text)) return "";
   const heard = text.replace(SOUND_CAPTION, " ").replace(/\s+/g, " ").trim();
   const flat = (s: string) => s.toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
   if ([...STOCK_CLIPS, ...STOCK_SENTENCES].some((r) => r.test(flat(heard)))) return "";
@@ -629,6 +635,8 @@ export async function transcribe(wav: Uint8Array, sessionId?: string, after?: st
 /** The answer as WAV bytes. A configured `tts` command reads text on stdin and writes a WAV on
  * stdout (that is how Kokoro and Piper are wired in); otherwise the platform voice writes a file. */
 export async function speak(text: string): Promise<Uint8Array> {
+  const warmed = await speakWarm(text);
+  if (warmed) return warmed;
   const custom = config.voice.tts?.trim();
   if (custom) {
     const [command, ...args] = custom.split(/\s+/);

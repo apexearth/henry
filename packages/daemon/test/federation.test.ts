@@ -498,10 +498,11 @@ describe("two daemons", () => {
 
     const listed = await mcp("henry_sessions", { filter: "helper" });
     expect(listed.content[0]!.text).toContain(`"helper" [${helper.slice(0, 8)}] on beta`);
-    // helper has not ended a turn yet, so the message waits for it.
+    // beta takes it into helper's mailbox; from there it is beta's to deliver.
     const sent = await mcp("henry_message", { to: helper, text: "where is the plan?" });
     expect(sent.isError).toBeFalsy();
-    expect(sent.content[0]!.text).toContain("mid-turn");
+    expect(sent.content[0]!.text).toContain(`beta has it for "helper" [${helper.slice(0, 8)}] on beta`);
+    expect((await (await fetch(`${beta.base}/api/mail?sessionId=${helper}`)).json()) as unknown[]).toMatchObject([{ from: asker, fromMachine: "alpha", text: "where is the plan?", state: "waiting" }]);
 
     // Over the link, beta takes a message only for its own sessions; a window cannot send one.
     const alphaId = (JSON.parse(readFileSync(join(alpha.home, "federation.json"), "utf8")) as { identity: IdentityKeys }).identity;

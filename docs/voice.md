@@ -117,18 +117,54 @@ strip, records and plays.
   process per answer, on purpose: nothing resident, nothing to babysit. `scripts/kokoro-tts.py`
   is that command for Kokoro; measured 2026-09-14 on a Ryzen 5800X3D, the process costs about
   two seconds before it renders a word (interpreter, then a 326 MB model), which is the price
-  of the no-daemon rule and the reason Piper is documented beside it. With an NVIDIA card,
+  of the no-daemon rule and the reason Piper is documented beside it. Talk mode is where that
+  price is paid on every reply, so it alone may hold a voice loaded (`voice.ttsServe`,
+  `daemon/voice-warm.ts`): a command that answers a line of text with a line of base64 WAV
+  until its stdin closes, started when a window turns talk mode on or a spoken turn is sent,
+  and killed when the window turns it off or five minutes pass without a turn. Whatever is
+  spoken meanwhile goes through it; anything it fails at is rendered per answer. With an NVIDIA card,
   `scripts/kokoro-tts-cuda.py` renders on the GPU, which shortens long answers and leaves that
   startup as it is. It cannot use the stock model, whose per-phoneme Loop is slower on CUDA than
   the whole model on a CPU, so `--prepare` converts the onnx-community export once, rewriting its
   STFT (which onnxruntime runs only on the CPU) as a Conv. DirectML is not an option: it fails
   on Kokoro's ConvTranspose.
-- **Henry may type into a session; only you may send.** Dictation (hold right ⌥) and a relayed
-  message ("tell the indexer session to stop the backfill", which the model answers with a
-  `TELL:` directive) both put text in a session's prompt and stop there. Nothing is submitted:
-  the Enter is yours. This is not the cross-session write ruled out in PLAN.md — the words originate
-  with the user and reach the agent only when a person presses a key — but it is the closest
-  Henry comes to that line, and it holds precisely because the keystroke is never automated.
+- **Talk mode is a conversation with one session** (`daemon/talk.ts`; "talk" in the strip). It
+  is continuous dictation bound to the session in view when you turned it on, and it stays
+  with that session while you look at others, so the rail tints its row in the open-microphone
+  colour. Each pause types the words, and 1.6 s without a word ends your turn and sends it. The daemon marks the turn as
+  spoken before the Enter (in memory and on the stored prompt event, so a daemon restart
+  mid-turn does not lose it), and the prompt hook that follows adds a note to that prompt
+  alone: everything you write this turn is heard, so say one line before long work, speak up
+  only for what is worth hearing, and put anything to be read (a table, code, a long list)
+  after what you would say aloud. The session writes its own spoken answer; no second model
+  paraphrases it. Each message it writes is spoken as it lands in the transcript, the lines
+  between tool calls as well as the last, so "let me check" comes before the checking; the
+  Stop hook speaks the final message only if the transcript has not already. Of each message
+  the daemon speaks the opening prose and stops at the first code block, table, heading, rule
+  or long list, judged by the message's shape and not by a marker, so a session that ignores
+  the note still never has a table read out. The rest is in the terminal, where it already
+  was. A final message that opens with something unspeakable gets two or three sentences from
+  the announce model instead. The first sentence is rendered
+  by itself and sent first (a long one only as far as a comma), the rest a few sentences at a
+  time, because rendering takes a share of the audio's length and the wait before the first
+  word is the one that is felt. Pieces go to windows only, never
+  over a link.
+- **While a reply plays, the ear is closed.** The microphone stays open but nothing reaches the
+  segmenter, or Henry would transcribe its own voice into the prompt and send it. It listens
+  only for you talking over it (a higher bar than a word, held a third of a second, since echo
+  cancellation leaves some of the reply in the room): that stops the reply, drops what of it
+  had yet to arrive, and what you said from just before is your next turn. A spoken notice for
+  a turn answered this way is skipped, since it would say the same thing.
+- **Henry may type into a session; only you may send, except in talk mode.** Dictation (hold
+  right ⌥) and a relayed message ("tell the indexer session to stop the backfill", which the
+  model answers with a `TELL:` directive) both put text in a session's prompt and stop there.
+  Nothing is submitted: the Enter is yours. Talk mode is the one place Henry presses it, and
+  the reasoning is the coordinator's: the words are yours, the session is the one you turned
+  the mode on for, and only the keystroke is saved. It is refused for a shell (Enter there runs
+  whatever whisper heard), for a session with no Claude in it, and while the session shows a
+  prompt of its own, where your words would land in a permission dialog and the Enter would
+  answer it. `TELL:` and `OPEN:` never send. This is not the cross-session write ruled out in
+  PLAN.md — the words originate with the user — but it is the closest Henry comes to that line.
   **That is enforced, not trusted** (`relaySafe`): `pty:input` is a raw write, so one CR or LF
   in a relayed message *is* the Enter. Newlines become spaces, every C0 control is dropped
   (escape sequences with them) and the message is capped. The enforcement matters because voice

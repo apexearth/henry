@@ -3,9 +3,9 @@
 Henry hosts 3–4 sessions that share repos, which makes it a multi-agent system whether or not
 it is described as one. The question is the shape. Sessions may *read* what their neighbours
 are doing, *call the user*, *put questions on the user's list*, and *message each other*, here or on a paired machine, in words
-labelled as theirs and typed where the user sees them; on a machine paired with others they may
-also copy a file from one of them. A session cannot otherwise type into another, and it cannot
-change Henry's config, so the rail and the terminals stay a truthful record of who said what. A
+labelled as theirs that the user can read in the recipient's History tab; on a machine paired with others they may
+also copy a file from one of them. A session cannot type into another, and it cannot
+change Henry's config, so a terminal's input is the user's and the mail view is the record of what sessions said to each other. A
 topic's coordinator speaks for the user instead: it writes only to its own topic's members, sent
 only when the user said so ([topics.md](topics.md)), and it neither sends nor takes messages.
 
@@ -21,11 +21,11 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
 - **A tool definition is a tax on every request of every session**, since it rides in the
   system prompt all day (measured: 127 tokens for `henry_activity`). So the server serves
   **two tool lists**. `?as=session` (what `launch-mcp.json` points at) is the narrow one:
-  `henry_activity`, `henry_attention`, `henry_ask`, `henry_sessions` and `henry_message`, and
+  `henry_activity`, `henry_attention`, `henry_ask`, `henry_sessions`, `henry_message` and `henry_mail`, and
   adding one more has to be worth the same cost in all four sessions. `henry_fetch_file` is listed only on
   a machine paired with another, so a lone machine's sessions never carry it. A client that connects without it
   gets the wide list, where one process pays once; that is where tools for Henry's own model calls would go.
-  A caller that is a topic's coordinator gets its own five in place of the two message tools, decided by the
+  A caller that is a topic's coordinator gets its own five in place of the three message tools, decided by the
   calling session rather than the url, since the file is shared ([topics.md](topics.md)).
 - **A call names its own session** through `session=${HENRY_SESSION:-}` in the `launch-mcp.json`
   url: Claude Code expands `${VAR}` in an mcp config (verified 2026-09-04 against the CLI, both
@@ -70,15 +70,32 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   without the user carrying every line (`daemon/src/messages.ts`). The first lists every running
   Claude session here and on connected paired machines, but not coordinators: title, id, machine,
   working directory, activity. The second takes an id (or its first 8 characters) or an exact
-  title, never a guess, since a message to the wrong session is worse than none. The text goes into
-  the recipient's input as `[message from "<title>" [<id>] on <machine>; answer it with
-  henry_message to "<id>"] …` and is submitted when its turn is over, in the same queue as a
-  coordinator's prompts, so it never lands inside a turn; a recipient that is asleep is woken for
-  it (sessions.md). The answer is the recipient's own
-  `henry_message` back. Past 20 submitted in an hour, what a session is sent goes in as a draft
-  for the user that says it was held and why, so two sessions cannot drive each other all night. To a paired machine it is a
-  `POST /api/message` over the link; that machine delivers only to its own sessions and names the
-  sender's machine from the link the request came in on, not from the request.
+  title, never a guess, since a message to the wrong session is worse than none. The answer is the
+  recipient's own `henry_message` back.
+- **A message is mail: stored the moment it is sent, and Henry's to deliver until it has been
+  read** (`daemon/src/mail.ts`, the `mail` table). A daemon restart, a turn that runs for an hour
+  or a lost keypress loses nothing; what is still waiting is looked at again every twenty seconds.
+- **Mail reaches a session through its hooks, not its input**, so what the user types into a
+  terminal is not buried under what sessions say to each other. Mid-turn it is context on the
+  session's next tool call (never a subagent's, which the session would not see). As a turn ends
+  it is the reason the Stop hook gives for carrying on, so the session deals with it before it
+  stops; the Stop after that one is the turn's real end for everything else that listens for it.
+  Any prompt the session is sent carries what waits. Only an idle session needs something typed,
+  since something has to start a turn: one line, `[mail from "<title>" [<id>]]`, in the same
+  queue as a coordinator's prompts, and the prompt hook that line fires carries the mail. If the
+  Enter did not take, it is pressed again rather than the line typed twice. A recipient that is
+  asleep is woken for it (sessions.md).
+- **Past 20 given to one session in an hour, its mail waits for a prompt of the user's**, and the
+  session's input gets one unsent line saying so, so two sessions cannot drive each other all
+  night.
+- **Mail that cannot be delivered goes back to its sender as a notice from Henry**: the recipient
+  ended, or a day went by. To a paired machine a message is a `POST /api/message` over the link;
+  until that machine has taken it, it waits here and is offered again, so a machine that is off
+  costs a delay. That machine delivers only to its own sessions and names the sender's machine
+  from the link the request came in on, not from the request.
+- **`henry_mail()`** is the caller's own mailbox: anything it has not been given yet, what it was
+  sent lately, and what it sent with whether each was read. The user reads the same thing under
+  "mail" in the session's History tab ([history.md](history.md)).
 - **An ask is answered by showing up, and only the user can answer it.** Typing into the session
   (`engagement.ts`, prompt or keystroke) clears it, and so does clicking it in the rail or the
   topbar — the message is right there in what you clicked, so reading it *is* the answer. That is

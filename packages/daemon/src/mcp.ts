@@ -100,7 +100,7 @@ function toolsFor(audience: Audience, ctx: CallContext): ToolDef[] {
   // Fetching from another machine only on a machine that has one: the rest pay nothing for it.
   const base = transfer.offered() ? [...SESSION_TOOLS, transfer.fetchTool] : SESSION_TOOLS;
   // A coordinator speaks for the user and has its own way to reach members; the rest message.
-  return liveSessions().some((s) => s.id === ctx.sessionId && s.coordinator) ? [...base, ...COORDINATOR_TOOLS] : [...base, messages.sessionsTool, messages.messageTool];
+  return liveSessions().some((s) => s.id === ctx.sessionId && s.coordinator) ? [...base, ...COORDINATOR_TOOLS] : [...base, messages.sessionsTool, messages.messageTool, messages.mailTool];
 }
 
 // ---- henry_activity ----

@@ -207,6 +207,10 @@ describe("withoutStockPhrases", () => {
     }
   });
 
+  test("a clip that is only a caption for some sound, or only punctuation, is nothing", () => {
+    for (const s of ["*ding*", " *sad*", "(bell rings)", "[click] *ding*", "-", " ... "]) expect(withoutStockPhrases(s)).toBe("");
+  });
+
   test("a sign-off tacked onto real words goes and the words stay", () => {
     expect(withoutStockPhrases("Run the tests again. Thanks for watching!")).toBe("Run the tests again.");
     expect(withoutStockPhrases("(upbeat music) Ship it.")).toBe("Ship it.");

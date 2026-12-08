@@ -37,7 +37,7 @@ try {
   });
   const out = await res.text();
   // Exit only once stdout has taken it: a pipe write can still be in flight when write returns.
-  if (out.startsWith('{"hookSpecificOutput"')) await new Promise((done) => process.stdout.write(out + "\n", done));
+  if (out.startsWith('{"hookSpecificOutput"') || out.startsWith('{"decision"')) await new Promise((done) => process.stdout.write(out + "\n", done));
 } catch {
   // a stopped daemon costs the session nothing
 }

@@ -23,6 +23,7 @@ import { readHistory } from "./history";
 import { backfillPresence, humanStats, notePresence } from "./human";
 import * as hooks from "./hooks";
 import * as mcp from "./mcp";
+import * as mail from "./mail";
 import * as messages from "./messages";
 import * as notify from "./notify";
 import * as announce from "./announce";
@@ -33,10 +34,13 @@ import * as seen from "./seen";
 import { refusal } from "./origin";
 import { localHost, sessions } from "./sessions";
 import * as sleep from "./sleep";
+import * as talk from "./talk";
 import * as coordinator from "./coordinator";
 import * as restore from "./restore";
 import * as topics from "./topics";
+import * as transcript from "./transcript";
 import * as voice from "./voice";
+import { cool, warmUp } from "./voice-warm";
 import { sessionWrites } from "./written";
 
 const uiDist = join(import.meta.dir, "../../ui/dist");
@@ -517,6 +521,11 @@ export async function startServer(): Promise<void> {
     if (m.type === "notify") announce.onNotice(m.notice);
   });
   announce.setBroadcast(broadcast);
+  // Windows only: the audio is for the one in talk mode, and a peer has no use for megabytes of it.
+  talk.setBroadcast(toWindows);
+  mail.setBroadcast(toWindows);
+  mail.start();
+  transcript.onAssistantText(talk.onSaid);
   notify.start();
   engagement.start();
   seen.start();
@@ -776,6 +785,30 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
           return json({ error: e instanceof Error ? e.message : String(e) }, 502);
         }
       }
+      // Talk mode: the window typed what you said into the session as you said it, and you have
+      // stopped talking. The turn is marked as spoken before the Enter, so the prompt hook that
+      // follows finds it. The one place Henry presses Enter, on words that are yours, in a mode
+      // you turned on for this session.
+      if (req.method === "POST" && pathname === "/api/voice/talk") {
+        const why = voice.unavailable();
+        if (why) return json({ error: why }, 503);
+        const body = (await readJson(req)) as { sessionId?: string; text?: string };
+        if (!body?.sessionId || !body.text?.trim()) return json({ error: "sessionId and text required" }, 400);
+        const refused = talk.refusal(sessions.get(body.sessionId));
+        if (refused) return json({ error: refused }, 409);
+        talk.begin(body.sessionId, body.text);
+        sessions.write(body.sessionId, "\r");
+        engagement.input(body.sessionId, "\r");
+        return json({ ok: true });
+      }
+      // A window turned talk mode on or off: the voice loads while you say your first words,
+      // and is let go when you are done.
+      if (req.method === "POST" && pathname === "/api/voice/talk/mode") {
+        const body = (await readJson(req)) as { on?: boolean };
+        if (body?.on && !voice.unavailable()) warmUp();
+        else if (!body?.on) cool();
+        return json({ ok: true });
+      }
       // Your hours, not Claude's: the topbar's activity strip polls this.
       if (pathname === "/api/human") return json(humanStats(Number(url.searchParams.get("days")) || undefined));
       // A window saying you are here: reading, scrolling, moving around. One minute per beat.
@@ -790,6 +823,9 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
       // terminal has no scrollback to hold this; the transcript does.
       if (pathname === "/api/history") {
         return json(readHistory(url.searchParams.get("sessionId") ?? "", Number(url.searchParams.get("limit")) || undefined));
+      }
+      if (pathname === "/api/mail") {
+        return json(mail.list(url.searchParams.get("sessionId") ?? ""));
       }
       if (pathname === "/api/events") {
         return json(db.listEvents({ sessionId: url.searchParams.get("session") ?? undefined, limit: Number(url.searchParams.get("limit")) || 200 }));

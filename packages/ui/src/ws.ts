@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { baseName } from "./platform";
 import { soloSessionId } from "./popout";
 import { nameHue } from "./theme";
-import { isClaudeSession, type Attention, type ClientMessage, type Flag, type HenryConfig, type HenryEvent, type Note, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type Topic, type Usage } from "@henry/shared";
+import { isClaudeSession, type Attention, type ClientMessage, type Flag, type HenryConfig, type HenryEvent, type Note, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
 
 export type PtyMessage = Extract<ServerMessage, { type: "pty:data" | "pty:scrollback" | "pty:exit" }>;
 
@@ -44,6 +44,11 @@ export interface UiState {
    * once per repo, and ⌘↑/↓ must step from the row you picked, not its first echo. Not
    * persisted; unknown (null) or stale means the first row. */
   activeGroup: string | null;
+  /** The session this window's talk mode is on with (VoiceStrip): your voice goes there
+   * whichever session is in view, so the rail marks it. */
+  talkSessionId: string | null;
+  /** Goes up whenever a message between sessions is stored or changes state; the mail view refetches. */
+  mailSeq: number;
   /** Rail: list exited sessions below the running ones (default: hidden). Persisted. */
   showClosed: boolean;
   /** Rail: grouping of the session list. Persisted. */
@@ -77,6 +82,8 @@ let state: UiState = {
   peers: [],
   activeSessionId: soloSessionId ?? readLastActive()?.id ?? null,
   activeGroup: null,
+  talkSessionId: null,
+  mailSeq: 0,
   showClosed: readShowClosed(),
   groupBy: readGroupBy(),
   hiddenMachines: readHiddenMachines(),
@@ -169,6 +176,17 @@ const noticeListeners = new Set<(n: Notice) => void>();
 export function subscribeNotices(cb: (n: Notice) => void): () => void {
   noticeListeners.add(cb);
   return () => void noticeListeners.delete(cb);
+}
+
+export function setTalkSession(sessionId: string | null): void {
+  if (state.talkSessionId !== sessionId) setState({ talkSessionId: sessionId });
+}
+
+/** `talk:say` frames: a session's reply to a spoken turn, for the strip in talk mode with it. */
+const talkListeners = new Set<(s: TalkSay) => void>();
+export function subscribeTalk(cb: (s: TalkSay) => void): () => void {
+  talkListeners.add(cb);
+  return () => void talkListeners.delete(cb);
 }
 
 /** `files:changed`: a folder some files pane shows moved on disk (FilesPane, ⌘K's index). */
@@ -280,6 +298,12 @@ function handle(m: ServerMessage): void {
       return;
     case "notify":
       noticeListeners.forEach((cb) => cb(m.notice));
+      return;
+    case "talk:say":
+      talkListeners.forEach((cb) => cb(m.say));
+      return;
+    case "mail":
+      setState({ mailSeq: state.mailSeq + 1 });
       return;
     case "attention:update": {
       const rest = state.attention.filter((a) => a.id !== m.attention.id);

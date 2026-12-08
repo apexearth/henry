@@ -271,6 +271,7 @@ function Rail({ onNew }: { onNew: () => void }) {
   const showClosed = useStore((s) => s.showClosed);
   const hidden = useStore(hiddenCount);
   const active = useStore((s) => s.activeSessionId);
+  const talkingTo = useStore((s) => s.talkSessionId);
   const flags = useStore((s) => s.flags);
   const attention = useStore((s) => s.attention);
   const topics = useStore((s) => s.topics);
@@ -361,14 +362,14 @@ function Rail({ onNew }: { onNew: () => void }) {
               const chips = on && !s.topicId ? suggested(s.id) : [];
               const topicName = !g.topicId && !s.coordinator ? topics.find((t) => t.id === s.topicId)?.name : undefined;
               return (
-                <div key={g.key + "\n" + s.id} className={"rail-item" + mark + (on ? "" : " off") + (fade ? " neglect-" + fade : "") + (ask.length ? " asking" : "") + (fresh ? " unseen" : "") + ringing} onClick={() => { setActive(s.id, g.key); showSession(s.id); }}
+                <div key={g.key + "\n" + s.id} className={"rail-item" + mark + (on ? "" : " off") + (fade ? " neglect-" + fade : "") + (ask.length ? " asking" : "") + (fresh ? " unseen" : "") + (s.id === talkingTo ? " talking" : "") + ringing} onClick={() => { setActive(s.id, g.key); showSession(s.id); }}
                   onContextMenu={(e) => {
                     // Exited rows have nothing to mark: the browser's own menu stays.
                     if (!on) return;
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, session: s });
                   }}
-                  title={`${ask.map((a) => `asking you: ${a.message} (${until(a.deadline, now)})\n`).join("")}${fresh ? `not seen yet${since(s.unseenSince, now) ? `, for ${since(s.unseenSince, now)}` : ""}\n` : ""}${remindAt ? `reminder at ${clock(remindAt, now)}\n` : ""}${forkedFrom ? `forked from ${forkedFrom}\n` : ""}${s.coordinator ? "this topic's coordinator: it reads what the topic's sessions are doing and keeps their brief\n" : topicName ? `in the topic “${topicName}”\n` : ""}${what}, ${state}${on && s.activity ? ` — ${ACTIVITY_TEXT[s.activity]}${ago && busy(s) ? ` for ${ago}` : ""}` : ""}${yours}\n${s.cwd}${s.peer ? `\non ${s.peer} (remote, via its own Henry daemon)` : s.host ? `\non ${s.host}` : ""}${i >= 0 && i < 9 ? `\n${MOD}${i + 1}` : ""}${on ? `\nright click: mark unread, ${canFork(s) ? "fork, restart Claude, " : ""}${!s.coordinator ? "topic, " : ""}remind me later` : ""}`}>
+                  title={`${s.id === talkingTo ? "talk mode is on with this session: what you say goes here\n" : ""}${ask.map((a) => `asking you: ${a.message} (${until(a.deadline, now)})\n`).join("")}${fresh ? `not seen yet${since(s.unseenSince, now) ? `, for ${since(s.unseenSince, now)}` : ""}\n` : ""}${remindAt ? `reminder at ${clock(remindAt, now)}\n` : ""}${forkedFrom ? `forked from ${forkedFrom}\n` : ""}${s.coordinator ? "this topic's coordinator: it reads what the topic's sessions are doing and keeps their brief\n" : topicName ? `in the topic “${topicName}”\n` : ""}${what}, ${state}${on && s.activity ? ` — ${ACTIVITY_TEXT[s.activity]}${ago && busy(s) ? ` for ${ago}` : ""}` : ""}${yours}\n${s.cwd}${s.peer ? `\non ${s.peer} (remote, via its own Henry daemon)` : s.host ? `\non ${s.host}` : ""}${i >= 0 && i < 9 ? `\n${MOD}${i + 1}` : ""}${on ? `\nright click: mark unread, ${canFork(s) ? "fork, restart Claude, " : ""}${!s.coordinator ? "topic, " : ""}remind me later` : ""}`}>
                   {on && claude && <Spark prompts={s.prompts} now={now} />}
                   {/* Idle greys Clawd only once the row has begun to fade: in your working set it is still your move. */}
                   {claude ? <ClaudeMark on={on} asleep={asleep} activity={on ? (s.activity === "idle" && !fade ? "waiting" : s.activity) : undefined} /> : <ShellMark on={on} />}

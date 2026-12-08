@@ -2,7 +2,7 @@
 // later milestones only add queries here.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Note, type Session, type SessionUsage } from "@henry/shared";
+import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Mail, type Note, type Session, type SessionUsage } from "@henry/shared";
 import { henryDir } from "./config";
 
 export const dbPath = join(henryDir, "henry.db");
@@ -99,6 +99,25 @@ CREATE TABLE IF NOT EXISTS topic_suggestions (
   dismissed_at INTEGER,
   PRIMARY KEY (topic_id, session_id)
 );
+
+-- mail.ts: what sessions send each other, kept until the recipient has been given it.
+CREATE TABLE IF NOT EXISTS mail (
+  id TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL,
+  from_id TEXT NOT NULL,
+  from_title TEXT NOT NULL,
+  from_machine TEXT,
+  to_id TEXT NOT NULL,
+  to_title TEXT NOT NULL,
+  to_machine TEXT,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL,
+  done_at INTEGER,
+  note TEXT,
+  notice INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mail_to ON mail (to_id, state);
+CREATE INDEX IF NOT EXISTS mail_from ON mail (from_id, ts);
 
 -- notes.ts: every paired machine's notes, removed ones kept a while as tombstones.
 CREATE TABLE IF NOT EXISTS notes (
@@ -411,6 +430,15 @@ export function listEvents(opts: { sessionId?: string; limit?: number } = {}): H
   return rows.map(rowToEvent);
 }
 
+/** A session's latest prompt: when it came, and whether it was spoken in talk mode (hooks.ts
+ * marks it). What talk.ts reads at Stop when a restart has taken its own memory of the turn. */
+export function lastPrompt(sessionId: string): { ts: number; spoken: boolean } | undefined {
+  const row = db
+    .prepare("SELECT ts, json_extract(payload, '$.henrySpoken') AS spoken FROM events WHERE session_id = ? AND kind = 'hook' AND hook_event = 'UserPromptSubmit' ORDER BY ts DESC LIMIT 1")
+    .get(sessionId) as { ts: number; spoken: number | null } | null;
+  return row ? { ts: row.ts, spoken: !!row.spoken } : undefined;
+}
+
 /** Every prompt *you* sent since `since`, ascending: the whole basis of human.ts. The ones
  *  Claude Code sent itself (a task finishing, a subagent handing back) are the same hook and
  *  stay in the log, but are not evidence of you; only the head of the text is read to tell. */
@@ -644,6 +672,51 @@ export function listNotes(): Note[] {
 
 export function pruneNoteTombstones(before: number): number {
   return db.prepare("DELETE FROM notes WHERE deleted = 1 AND updated_at < ?").run(before).changes;
+}
+
+// ---- mail ----
+
+interface MailRow {
+  id: string; ts: number; from_id: string; from_title: string; from_machine: string | null; to_id: string; to_title: string;
+  to_machine: string | null; text: string; state: Mail["state"]; done_at: number | null; note: string | null; notice: number;
+}
+
+const rowToMail = (r: MailRow): Mail => ({
+  id: r.id, ts: r.ts, from: r.from_id, fromTitle: r.from_title, fromMachine: r.from_machine ?? undefined, to: r.to_id, toTitle: r.to_title,
+  toMachine: r.to_machine ?? undefined, text: r.text, state: r.state, doneAt: r.done_at ?? undefined, note: r.note ?? undefined, notice: r.notice ? true : undefined,
+});
+
+export function insertMail(m: Mail): void {
+  db.prepare("INSERT INTO mail (id, ts, from_id, from_title, from_machine, to_id, to_title, to_machine, text, state, done_at, note, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    m.id, m.ts, m.from, m.fromTitle, m.fromMachine ?? null, m.to, m.toTitle, m.toMachine ?? null, m.text, m.state, m.doneAt ?? null, m.note ?? null, m.notice ? 1 : 0,
+  );
+}
+
+export function setMailState(id: string, state: Mail["state"], doneAt: number, note?: string): void {
+  db.prepare("UPDATE mail SET state = ?, done_at = ?, note = ? WHERE id = ?").run(state, doneAt, note ?? null, id);
+}
+
+/** Everything Henry still owes someone, oldest first; one session's own when `to` is given. */
+export function waitingMail(to?: string): Mail[] {
+  return (db.prepare("SELECT * FROM mail WHERE state = 'waiting' AND (?1 IS NULL OR (to_id = ?1 AND to_machine IS NULL)) ORDER BY ts, rowid").all(to ?? null) as MailRow[]).map(rowToMail);
+}
+
+/** What a session here received and sent, newest first. */
+export function mailOf(sessionId: string, limit: number): Mail[] {
+  return (
+    db
+      .prepare("SELECT * FROM mail WHERE (to_id = ?1 AND to_machine IS NULL) OR (from_id = ?1 AND from_machine IS NULL) ORDER BY ts DESC, rowid DESC LIMIT ?2")
+      .all(sessionId, limit) as MailRow[]
+  ).map(rowToMail);
+}
+
+/** How many messages a session here was given since `since`. */
+export function mailDeliveredSince(to: string, since: number): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM mail WHERE to_id = ? AND to_machine IS NULL AND state = 'delivered' AND done_at >= ?").get(to, since) as { n: number }).n;
+}
+
+export function pruneMail(before: number): number {
+  return db.prepare("DELETE FROM mail WHERE state != 'waiting' AND ts < ?").run(before).changes;
 }
 
 // ---- repo baselines ----

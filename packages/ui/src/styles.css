@@ -195,6 +195,11 @@ input { background: var(--bg); border: 1px solid var(--border); border-radius: 4
 /* A session asking for you: the row keeps a lit edge until you answer, and the badge is the
    answer — clicking it opens the session and tells it you came. */
 .rail-item.asking { box-shadow: inset 2px 0 0 var(--alarm); }
+/* Talk mode is on with this session: your voice goes here whichever row you are on, in the
+   colour the strip uses for an open microphone. */
+.rail-item.talking, .rail-item.talking:hover { background: color-mix(in srgb, var(--warn) 22%, var(--bg-3)); }
+.rail-item.talking.active, .rail-item.talking.active:hover { background: color-mix(in srgb, var(--warn) 22%, var(--row-on)); }
+.rail-item.talking .mark.claude .eye { fill: color-mix(in srgb, var(--warn) 22%, var(--bg-3)); }
 .rail-item .badge.ask { padding: 0; background: none; border: none; font-size: 11px; color: var(--alarm); animation: mark-pulse 1.6s ease-in-out infinite; }
 .rail-item .badge.ask:hover { animation: none; }
 /* Finished and not seen yet (daemon/seen.ts): bold, with the accent dot, like unread mail. */

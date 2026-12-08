@@ -25,7 +25,11 @@ area's doc is edited to say the new rule — edited, not appended to.
   daily digest, since a day's raw events answer "what did I focus on yesterday" neither in a
   prompt nor after the retention sweep. The chat runs only when asked, so it can default on.
 - **Voice, still to do**: word-level highlighting as Henry speaks (needs per-word timings,
-  which no stock Kokoro ONNX export emits).
+  which no stock Kokoro ONNX export emits). Talk mode (`docs/voice.md`) with Henry itself as
+  the other side: the same open microphone and pause, answered by the voice backend, which
+  needs a pane for the part of an answer that is shown and the backend's output streamed so
+  speech starts before the answer is finished. Talk mode on the phone, and with a session on a
+  paired machine.
 - **Web Push for the phone in a pocket.** Notices reach a phone only while a Henry tab is open;
   iOS shows nothing from a page at all. Background delivery is a manifest (Add to Home Screen),
   a service worker, VAPID keys and subscriptions in `~/.henry`, and the daemon POSTing to the

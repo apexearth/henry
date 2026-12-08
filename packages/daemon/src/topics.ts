@@ -669,6 +669,18 @@ export function queueText(to: Session, text: string, send: boolean, cap: number,
   return enqueue({ topicId: "", to: to.id, text, send, at: now }, to, cap);
 }
 
+/** Whether text starting this way still waits for the session. */
+export const hasQueued = (sessionId: string, starts: string): boolean => !!pending.get(sessionId)?.some((d) => d.text.startsWith(starts));
+
+/** Take back what waits for the session and starts this way: it is no longer worth typing. */
+export function unqueue(sessionId: string, starts: string): void {
+  const queue = pending.get(sessionId);
+  if (!queue) return;
+  const rest = queue.filter((d) => !d.text.startsWith(starts));
+  if (rest.length) pending.set(sessionId, rest);
+  else pending.delete(sessionId);
+}
+
 // ---- a member's reply to its coordinator ----
 
 /** The start of every prompt a coordinator puts in a member's input, whatever the topic is called

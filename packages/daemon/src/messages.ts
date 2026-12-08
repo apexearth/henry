@@ -1,12 +1,7 @@
 // Sessions messaging each other, on this machine or one paired with it: `henry_sessions` lists
-// who can be reached, `henry_message` puts a line in one's input. A message waits for the
-// recipient's turn to end (topics.ts's queue, shared with a coordinator's prompts), and it is
-// labelled with its sender in the text itself, so the recipient's transcript and the user, who
-// sees it typed into the terminal, both know where it came from and where an answer goes.
-//
-// Submitted, not drafted: the point is agents working together without the user carrying every
-// line. What keeps two of them from driving each other all night is a cap on what any one
-// session is sent: past MESSAGES_PER_HOUR its messages go in as drafts the user sends or drops.
+// who can be reached, `henry_message` sends one a message and `henry_mail` is the caller's own
+// mailbox. This file is who may talk to whom; keeping a message until it has been read, and
+// getting it in front of its recipient, is mail.ts.
 //
 // A message to a session on a paired machine is a POST over the link (/api/message), checked by
 // that machine: it delivers only to its own sessions, and it names the sender's machine from the
@@ -14,47 +9,33 @@
 // they speak for the user, and their own tools say when.
 import { isClaudeSession, type Session } from "@henry/shared";
 import * as federation from "./federation";
+import * as mail from "./mail";
 import { activityPhrase, type CallContext, type ToolDef } from "./mcp";
 import { localHost, sessions } from "./sessions";
-import * as topics from "./topics";
+import type * as topics from "./topics";
 import { relaySafe } from "./voice";
 
 export const MAX_MESSAGE = 2_000;
 const MAX_TITLE = 80;
-/** Submitted per recipient per hour; past it, drafts. */
-export const MESSAGES_PER_HOUR = 20;
-const MAX_QUEUED = 5;
 const MAX_LISTED = 40;
-const HOUR = 60 * 60_000;
-/** Under Claude Code's 60 s for an MCP call. */
-const PEER_TIMEOUT_MS = 15_000;
 
 export interface Deps {
   local(): Session[];
   peerSessions(): Session[];
   /** This machine's name as its own sessions are labelled. */
   me(): string;
-  queue(to: Session, text: string, send: boolean): topics.Result<topics.PromptOutcome>;
-  /** POST /api/message to that machine, or undefined when it is not connected. */
-  post(machine: string, body: unknown): Promise<Response> | undefined;
 }
 
 const real: Deps = {
   local: () => sessions.list(),
   peerSessions: () => federation.peerSessions(),
   me: () => localHost(),
-  queue: (to, text, send) => topics.queueText(to, text, send, MAX_QUEUED),
-  post: (machine, body) => federation.linkNamed(machine)?.http("POST", "/api/message", JSON.stringify(body)),
 };
 let deps = real;
 
 export function setDepsForTests(d: Partial<Deps> | null): void {
   deps = d ? { ...real, ...d } : real;
-  received.clear();
 }
-
-/** When each session was last sent a submitted message, for MESSAGES_PER_HOUR. */
-const received = new Map<string, number[]>();
 
 const reachable = (s: Session) => s.status === "running" && isClaudeSession(s) && !s.coordinator;
 
@@ -101,7 +82,7 @@ export function directory(filter: string, ctx: CallContext, now = Date.now()): s
 export const messageTool: ToolDef = {
   name: "henry_message",
   description:
-    "Send another Claude Code session a message, on this machine or a paired one (henry_sessions lists them). It is typed into that session's input when its current turn ends, marked as from you, and its answer comes back to you the same way. For working together: a question, a handoff, where a file is. Do not answer just to acknowledge.",
+    "Send another Claude Code session a message, on this machine or a paired one (henry_sessions lists them). It reads it at once if idle, at its next step if working, and its answer reaches you the same way, added to your turn. For working together: a question, a handoff, where a file is. Do not answer just to acknowledge.",
   inputSchema: {
     type: "object",
     properties: {
@@ -124,8 +105,11 @@ function recipient(raw: string, me: Session): { s: Session; on?: string } | stri
   return `no running session "${raw}" to message; henry_sessions lists them`;
 }
 
-const label = (from: { title: string; id: string }, machine: string | undefined) =>
-  `[message from "${from.title}" [${from.id.slice(0, 8)}]${machine ? ` on ${machine}` : ""}; answer it with henry_message to "${from.id.slice(0, 8)}"]`;
+const PLACED: Record<mail.Placed, string> = {
+  waking: "is idle, so Henry is handing it over now",
+  working: "is mid-turn and gets it at its next step",
+  held: `has been given ${mail.MESSAGES_PER_HOUR} messages this hour, so this one waits for the user to prompt it`,
+};
 
 export async function send(args: Record<string, unknown>, ctx: CallContext): Promise<string> {
   const me = caller(ctx);
@@ -134,44 +118,25 @@ export async function send(args: Record<string, unknown>, ctx: CallContext): Pro
   if (!to || !body) throw new Error("to and text are required");
   const r = recipient(to, me);
   if (typeof r === "string") throw new Error(r);
-  if (!r.on) return said(r.s, deliver(r.s, `${label(me, undefined)} ${body}`));
+  const who = `${tag(r.s)}${r.on ? ` on ${r.on}` : ""}`;
+  const after = "Its answer, if it has one, comes to you as mail; henry_mail shows whether this was read.";
+  if (!r.on) return `in the mailbox of ${who}, which ${PLACED[mail.toLocal(me, r.s, body)]}. ${after}`;
 
-  const pending = deps.post(r.on, { from: me.id, fromTitle: me.title, to: r.s.id, text: body });
-  if (!pending) throw new Error(`${r.on} is not connected`);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const res = await Promise.race([
-    pending,
-    new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(`${r.on} did not answer in ${PEER_TIMEOUT_MS / 1000}s`)), PEER_TIMEOUT_MS))),
-  ]).finally(() => clearTimeout(timer));
-  const out = (await res.json().catch(() => ({}))) as { outcome?: topics.PromptOutcome; error?: string };
-  if (!res.ok || !out.outcome) throw new Error(`${r.on}: ${out.error ?? `HTTP ${res.status}`}`);
-  return said(r.s, { ok: true, value: out.outcome });
+  const out = await mail.toPeer(me, r.s, body);
+  if (out.state === "failed") throw new Error(`${r.on}: ${out.why}`);
+  if (out.state === "waiting") return `${out.why}, so Henry keeps this for ${who} and sends it when it can; you are told if a day goes by first. henry_mail shows where it stands.`;
+  return `${r.on} has it for ${who}. ${after}`;
 }
 
-function said(to: Session, r: topics.Result<topics.PromptOutcome>): string {
-  if (!r.ok) throw new Error(r.reason);
-  const who = `${tag(to)}${to.peer ? ` on ${to.peer}` : ""}`;
-  switch (r.value) {
-    case "sent":
-      return `sent to ${who}; its answer comes to you as a message.`;
-    case "queued":
-      return `${who} is mid-turn; it gets the message when the turn ends (Henry gives up after ${topics.DELIVERY_TTL_MS / 60_000}m).`;
-    case "drafted":
-      return `${who} has had ${MESSAGES_PER_HOUR} messages this hour, so this one waits in its input for the user to send.`;
-  }
-}
+// ---- henry_mail ----
 
-/** Into a session here: submitted unless it has had its hour's worth. */
-function deliver(to: Session, text: string, now = Date.now()): topics.Result<topics.PromptOutcome> {
-  const recent = (received.get(to.id) ?? []).filter((at) => now - at < HOUR);
-  const submit = recent.length < MESSAGES_PER_HOUR;
-  // Said in the input itself, so a message waiting there for Enter is not mistaken for a stuck one.
-  const r = deps.queue(to, submit ? text : `${text} (held for you to send: ${MESSAGES_PER_HOUR} messages have come to this session in the last hour)`, submit);
-  if (r.ok && submit) recent.push(now);
-  received.set(to.id, recent);
-  if (r.ok) console.log(`[message] -> ${to.title} [${to.id.slice(0, 8)}] (${r.value})`);
-  return r;
-}
+export const mailTool: ToolDef = {
+  name: "henry_mail",
+  description:
+    "Your mailbox with other sessions: what you were sent, and what you sent with whether it was read. Mail reaches you by itself; use this to check on one you sent.",
+  inputSchema: { type: "object", properties: {} },
+  run: async (_args, ctx) => mail.mailbox(caller(ctx)),
+};
 
 /** A session on `machine` messages one here (/api/message). Only this daemon's own sessions take
  * one, and the sender is named by the link it came over: a title the peer sends is used only when
@@ -185,5 +150,7 @@ export function fromPeer(machine: string, b: { from?: unknown; fromTitle?: unkno
   if (!body) return { ok: false, reason: "nothing to say" };
   const seen = deps.peerSessions().find((s) => s.id === from && s.peer === machine);
   const title = seen?.title ?? (relaySafe(typeof b.fromTitle === "string" ? b.fromTitle : "", MAX_TITLE).replace(/"/g, "'") || "a session");
-  return deliver(to, `${label({ title, id: from }, machine)} ${body}`);
+  // The outcome is in the words a machine running an older Henry reads back to its sender.
+  const placed = mail.toLocal({ id: from, title, machine }, to, body);
+  return { ok: true, value: placed === "waking" ? "sent" : placed === "held" ? "drafted" : "queued" };
 }

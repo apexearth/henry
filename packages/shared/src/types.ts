@@ -485,6 +485,10 @@ export interface HenryConfig {
     /** A command that reads text on stdin and writes a WAV to stdout. Absent uses the platform
      * voice (`say` on macOS, SAPI on Windows), which needs no install and sounds like it. */
     tts?: string;
+    /** The same voice as a command that stays running while talk mode is on, so a reply does not
+     * wait for a model to load (daemon/voice-warm.ts): a line of `{"text": "..."}` on stdin, a
+     * line of base64 WAV on stdout. Absent, or failing, every answer goes through `tts`. */
+    ttsServe?: string;
     /** Voice name for the platform speaker; ignored when `tts` is set. */
     ttsVoice?: string;
     /** Words you say that whisper has no way to guess — product names, tools, jargon
@@ -794,4 +798,43 @@ export interface VoiceReply {
   audio?: string;
   /** Why there is no audio, or no answer at all. */
   reason?: string;
+}
+
+/** A message from one session to another (daemon/mail.ts). It is kept until the recipient has
+ * been given it; `waiting` is the only state Henry still owes anything to. */
+export interface Mail {
+  id: string;
+  ts: number;
+  from: string;
+  fromTitle: string;
+  /** Set when the sender runs on a paired machine. */
+  fromMachine?: string;
+  to: string;
+  toTitle: string;
+  /** Set when the recipient runs on a paired machine: this row is the sender's copy. */
+  toMachine?: string;
+  text: string;
+  /** `handed`: the recipient's machine has it. `delivered`: the recipient was given it. */
+  state: "waiting" | "handed" | "delivered" | "failed";
+  /** When it left `waiting`. */
+  doneAt?: number;
+  /** How it was delivered, or why it was not. */
+  note?: string;
+  /** Henry telling a sender its message was not delivered, not something a session wrote. */
+  notice?: boolean;
+}
+
+/** One piece of a session's reply read aloud in talk mode (daemon/talk.ts). A reply arrives as a
+ * run of these under one `turn`, in `seq` order, so the voice starts on the first sentence. */
+export interface TalkSay {
+  sessionId: string;
+  turn: string;
+  seq: number;
+  /** The reply's last piece. Its text is empty when there was nothing to say. */
+  last: boolean;
+  text: string;
+  /** WAV bytes, base64. Absent when speech failed; the window shows `text`. */
+  audio?: string;
+  /** The reply goes on past what is spoken: a table, code, detail to read in the terminal. */
+  more?: boolean;
 }

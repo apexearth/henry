@@ -15,13 +15,13 @@
 // source is live.
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import type { VocabTerm, VoiceReply, VoiceVocabulary } from "@henry/shared";
+import { isClaudeSession, type TalkSay, type VocabTerm, type VoiceReply, type VoiceVocabulary } from "@henry/shared";
 import { showSession } from "./dock";
 import { focusTerminal } from "./Terminal";
 import { isMac } from "./platform";
 import { cssVar, onTheme } from "./theme";
-import { carriesOn, openMic, pcmToWav16k, Segmenter, splitStop, tapNode, toWav16k, transcribeWav, within } from "./voice-audio";
-import { createSession, getState, send, useStore, whenSession } from "./ws";
+import { carriesOn, openMic, pcmToWav16k, Segmenter, splitStop, tapNode, toWav16k, transcribeWav, voiced, within } from "./voice-audio";
+import { createSession, getState, send, setTalkSession, subscribeTalk, useStore, whenSession } from "./ws";
 
 const SAMPLE_RATE = 16_000;
 /** A held key that never comes back up should not record forever. */
@@ -44,6 +44,17 @@ const TAP_MS = 300;
 const IDLE_OFF_MS = 10 * 60_000;
 /** Continuous dictation with no audio blocks for this long has a dead context under it. */
 const NO_AUDIO_MS = 3_000;
+/** In talk mode, this long without a word is the end of your turn: what you said is sent. Well
+ * past the pause that cuts a clip, so a breath mid-thought types the words and waits for more. */
+const TURN_PAUSE_MS = 1_600;
+/** Talking over a reply stops it. The bar is higher than the one for a word, and has to hold
+ * this long, because the microphone hears some of the reply itself. */
+const BARGE_RMS = 0.05;
+const BARGE_MS = 320;
+/** Audio kept while a reply plays, so the words that cut it off are not lost with it. */
+const BARGE_KEEP_MS = 600;
+/** After a reply ends the room is still ringing with it. */
+const ECHO_TAIL_MS = 250;
 /** Longest each phase may last before the strip calls itself stuck and resets. Each is well past
  * what the phase's own timeouts allow: the watchdog is for a hang nobody anticipated. */
 const PHASE_LIMIT_MS: Partial<Record<Phase, number>> = {
@@ -70,6 +81,34 @@ interface Said {
   target: string;
   text: string;
   held: string;
+}
+
+/**
+ * Talk mode: continuous dictation bound to one session, where a pause sends what you said and
+ * the opening of the session's reply is read back (daemon/talk.ts). While a reply plays the
+ * microphone feeds nothing to the ear, or Henry would transcribe its own voice into the prompt;
+ * it only watches for you talking over it.
+ */
+interface Talk {
+  sessionId: string;
+  title: string;
+  /** What this turn has typed into the prompt so far. */
+  text: string;
+  /** When a voice was last heard, which is what a turn's end is measured from. */
+  voiceAt: number;
+  sending: boolean;
+  queue: TalkSay[];
+  draining: boolean;
+  /** A reply is coming out of the speakers. */
+  speaking: boolean;
+  playing: AudioBufferSourceNode | null;
+  /** The reply being played, and the ones cut off: their later pieces are dropped on arrival. */
+  turn: string | null;
+  cut: Set<string>;
+  deafUntil: number;
+  loudMs: number;
+  kept: Float32Array[];
+  tick: ReturnType<typeof setInterval> | null;
 }
 
 /** One physical key for both, and a bare modifier at that: it types nothing, so it collides with
@@ -123,10 +162,22 @@ export function VoiceStrip() {
   /** The right-option release after a press that turned dictation off: swallowed, not a hold. */
   const swallowUp = useRef(false);
   /** Continuous dictation's audio graph, while it runs. */
-  const live = useRef<{ mic: MediaStream; src: MediaStreamAudioSourceNode; node: AudioWorkletNode; seg: Segmenter; said: Said; idle: ReturnType<typeof setInterval>; heardAt: number; blockAt: number } | null>(null);
+  const live = useRef<{ mic: MediaStream; src: MediaStreamAudioSourceNode; node: AudioWorkletNode; seg: Segmenter; said: Said; idle: ReturnType<typeof setInterval>; heardAt: number; blockAt: number; talk?: Talk } | null>(null);
   /** Clips are transcribed one at a time, so the words land in the order they were said. */
   const chain = useRef<Promise<void>>(Promise.resolve());
   const [pending, setPending] = useState(0);
+  /** The same count for the turn timer, which runs outside React: no send while a clip is still words-to-be. */
+  const pendingRef = useRef(0);
+  const bump = (by: number) => setPending((pendingRef.current += by));
+  /** The session talk mode is on with, and whether its reply is being read out. */
+  const [talking, setTalking] = useState<{ sessionId: string; title: string } | null>(null);
+  const [replying, setReplying] = useState(false);
+  const talkSession = useStore((s) => (talking ? s.sessions.find((x) => x.id === talking.sessionId) : undefined));
+  // The rail marks the row: you may be looking at another session while you talk to this one.
+  useEffect(() => {
+    setTalkSession(talking?.sessionId ?? null);
+    return () => setTalkSession(null);
+  }, [talking]);
   /** Dictated clips whisper could not turn into words even after retrying, kept so a busy
    * machine costs a click on "retry" rather than saying it all again. Gone on reload. */
   const kept = useRef<{ wav: ArrayBuffer; target: string }[]>([]);
@@ -350,6 +401,7 @@ export function VoiceStrip() {
       live.current = null;
       if (run) {
         clearInterval(run.idle);
+        if (run.talk) endTalk(run.talk);
         run.node.port.onmessage = null;
         run.src.disconnect();
       }
@@ -465,7 +517,7 @@ export function VoiceStrip() {
    * which cuts a clip at each pause; each clip is transcribed and typed in while you keep
    * talking. Typed, never sent, as with a hold.
    */
-  async function beginStream(mic: MediaStream) {
+  async function beginStream(mic: MediaStream, withSession?: { sessionId: string; title: string }) {
     latch.current = false;
     if (unmounted.current) return;
     try {
@@ -473,11 +525,38 @@ export function VoiceStrip() {
       for (const t of mic.getTracks()) t.enabled = true;
       const src = ctx.createMediaStreamSource(mic);
       const said: Said = { target: "", text: "", held: "" };
-      const seg = new Segmenter(ctx.sampleRate, (clip) => queueClip(clip, ctx.sampleRate, said));
+      const talk: Talk | undefined = withSession && { ...withSession, text: "", voiceAt: Date.now(), sending: false, queue: [], draining: false, speaking: false, playing: null, turn: null, cut: new Set(), deafUntil: 0, loudMs: 0, kept: [], tick: null };
+      const seg = new Segmenter(ctx.sampleRate, (clip) => queueClip(clip, ctx.sampleRate, said, talk));
       const node = await tapNode(ctx, (block) => {
         if (live.current) live.current.blockAt = Date.now();
-        seg.push(block);
+        if (!talk) return seg.push(block);
+        const now = Date.now();
+        if (!talk.speaking && now >= talk.deafUntil) {
+          talk.kept.length = 0;
+          if (voiced(block)) talk.voiceAt = now;
+          return seg.push(block);
+        }
+        // A reply is playing: the ear is closed, and only you talking over it opens it again.
+        const ms = (block.length / ctx.sampleRate) * 1000;
+        talk.kept.push(block);
+        while (talk.kept.length * ms > BARGE_KEEP_MS) talk.kept.shift();
+        if (!talk.speaking) return;
+        talk.loudMs = voiced(block, BARGE_RMS) ? talk.loudMs + ms : 0;
+        if (talk.loudMs < BARGE_MS) return;
+        hush(talk);
+        talk.voiceAt = now;
+        for (const b of talk.kept.splice(0)) seg.push(b);
       });
+      if (talk) {
+        talk.tick = setInterval(() => {
+          if (live.current?.talk !== talk) return;
+          const s = getState().sessions.find((x) => x.id === talk.sessionId);
+          if (s?.status !== "running") return stopStream(`${talk.title} has ended, and talk mode with it`);
+          if (talk.sending || talk.speaking || pendingRef.current || !talk.text.trim()) return;
+          if (Date.now() - talk.voiceAt >= TURN_PAUSE_MS) void sendTurn(talk, said);
+        }, 200);
+        setTalking(withSession!);
+      }
       src.connect(node);
       listenTo(src);
       live.current = {
@@ -486,6 +565,7 @@ export function VoiceStrip() {
         node,
         seg,
         said,
+        talk,
         heardAt: Date.now(),
         blockAt: Date.now(),
         idle: setInterval(() => {
@@ -504,22 +584,146 @@ export function VoiceStrip() {
       setPhase("streaming");
     } catch (e) {
       idleMic(mic);
+      setTalking(null);
       fail(e instanceof Error ? e.message : "microphone unavailable");
     }
   }
 
   /** The button's way in: no key to tap, so open the device and go straight to listening. */
-  async function startStream() {
+  async function startStream(withSession?: { sessionId: string; title: string }) {
     if (phaseRef.current !== "idle" || !ready?.ready) return;
     if (!navigator.mediaDevices?.getUserMedia) return fail("this browser has no microphone API");
     setError(null);
+    setReply(null);
     setPhase("arming");
     try {
-      await beginStream(await streamOf());
+      await beginStream(await streamOf(), withSession);
     } catch (e) {
       fail(e instanceof Error ? e.message : "microphone unavailable");
     }
   }
+
+  /** Talk mode with the session in view. Turning it on is what lets a pause send your words
+   * there, so it is bound to that session and does not follow you to another. */
+  function startTalk() {
+    const s = getState().sessions.find((x) => x.id === getState().activeSessionId);
+    if (!s || s.status !== "running") return fail("no running session in view to talk with");
+    if (s.peer) return fail(`talk mode works with this machine's sessions; ${s.title} is on ${s.peer}`);
+    if (!isClaudeSession(s) || !s.claudeActive) return fail("talk mode needs a session with Claude running in it");
+    talkMode(true);
+    void startStream({ sessionId: s.id, title: s.title });
+  }
+
+  /** Your turn is over: the last full stop goes in, and the daemon marks the turn as spoken and
+   * presses Enter. A send that is refused leaves the words in the prompt for you to send. */
+  async function sendTurn(talk: Talk, said: Said) {
+    talk.sending = true;
+    const text = talk.text;
+    talk.text = "";
+    // Anything still to come of the last reply answers a question you have moved on from.
+    hush(talk);
+    try {
+      if (said.target && said.held) send({ type: "pty:input", sessionId: said.target, data: said.held });
+      said.target = "";
+      said.text = "";
+      said.held = "";
+      const res = await fetch("/api/voice/talk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: talk.sessionId, text }) });
+      if (!res.ok) setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `could not send (${res.status})`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      talk.sending = false;
+    }
+  }
+
+  /** Stop the reply being read out, and whatever of it has yet to arrive. The ear opens at once,
+   * with no wait for the room to go quiet: this is you talking, and the next word is yours. */
+  function hush(talk: Talk) {
+    if (talk.turn) talk.cut.add(talk.turn);
+    talk.queue.length = 0;
+    if (talk.speaking) {
+      talk.speaking = false;
+      setReplying(false);
+    }
+    try {
+      talk.playing?.stop();
+    } catch {
+      // not started yet
+    }
+  }
+
+  /** Tells the daemon talk mode is on or off here, so it holds a voice loaded only meanwhile. */
+  const talkMode = (on: boolean) => void fetch("/api/voice/talk/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => {});
+
+  function endTalk(talk: Talk) {
+    talkMode(false);
+    if (talk.tick) clearInterval(talk.tick);
+    talk.tick = null;
+    hush(talk);
+    setReplying(false);
+    setTalking(null);
+  }
+
+  /** The pieces of a reply, played in order as they arrive. A piece without audio is shown. */
+  async function drain(talk: Talk) {
+    if (talk.draining) return;
+    talk.draining = true;
+    try {
+      while (talk.queue.length && live.current?.talk === talk) {
+        const say = talk.queue.shift()!;
+        if (talk.cut.has(say.turn)) continue;
+        talk.turn = say.turn;
+        if (!say.audio) {
+          if (say.text) setReply(say.text);
+          continue;
+        }
+        const ctx = await liveContext();
+        const bytes = Uint8Array.from(atob(say.audio), (c) => c.charCodeAt(0));
+        const buffer = await ctx.decodeAudioData(bytes.buffer as ArrayBuffer);
+        if (live.current?.talk !== talk || talk.cut.has(say.turn)) continue;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        // Straight to the speakers: the waveform stays on the microphone, which is still open.
+        src.connect(ctx.destination);
+        talk.playing = src;
+        if (!talk.speaking) {
+          talk.speaking = true;
+          talk.loudMs = 0;
+          setReplying(true);
+        }
+        live.current.heardAt = Date.now();
+        await new Promise<void>((done) => {
+          const late = setTimeout(done, buffer.duration * 1000 + 3_000);
+          src.onended = () => (clearTimeout(late), done());
+          src.start();
+        });
+        talk.playing = null;
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      talk.draining = false;
+      talk.playing = null;
+      if (talk.speaking) {
+        talk.speaking = false;
+        talk.deafUntil = Date.now() + ECHO_TAIL_MS;
+        talk.voiceAt = Date.now();
+        setReplying(false);
+      }
+    }
+  }
+
+  useEffect(
+    () =>
+      subscribeTalk((say) => {
+        const talk = live.current?.talk;
+        if (!talk || say.sessionId !== talk.sessionId || talk.cut.has(say.turn)) return;
+        talk.queue.push(say);
+        void drain(talk);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   /** Stop listening. What was said since the last pause is still transcribed and typed in.
    * Stopping by hand hands the keyboard to the session in view, so Enter sends what was said;
@@ -529,6 +733,7 @@ export function VoiceStrip() {
     live.current = null;
     if (!run) return;
     clearInterval(run.idle);
+    if (run.talk) endTalk(run.talk);
     run.seg.flush();
     // After the last clip lands: its held full stop, and the space the next words would want.
     chain.current = chain.current.then(() => settle(run.said));
@@ -555,14 +760,16 @@ export function VoiceStrip() {
 
   /** One clip into the queue. The target is the session in view when the pause came. `said` is
    * what this stream last typed there, so the daemon hears the clip as the rest of it. */
-  function queueClip(clip: Float32Array, rate: number, said: Said) {
+  function queueClip(clip: Float32Array, rate: number, said: Said, talk?: Talk) {
     if (live.current) live.current.heardAt = Date.now();
-    const target = getState().activeSessionId;
-    setPending((n) => n + 1);
+    const target = talk ? talk.sessionId : getState().activeSessionId;
+    bump(1);
     chain.current = chain.current.then(async () => {
       let wav: ArrayBuffer | undefined;
       try {
         if (!target) return setError("no active session to type into");
+        // Its own prompt is up: words typed now would land in that, not in the conversation.
+        if (talk && getState().sessions.find((s) => s.id === target)?.activity === "needsInput") return setError(`${talk.title} is asking you something; answer it at the keyboard`);
         // Moved to another session mid-thought: the last one's sentence is finished as it stood.
         if (said.target !== target) settle(said);
         wav = await pcmToWav16k(clip, rate);
@@ -576,11 +783,12 @@ export function VoiceStrip() {
         // No focus moves: you may be reading or clicking elsewhere while you talk, and the words
         // go to the session in view anyway.
         send({ type: "pty:input", sessionId: target, data: joint + body });
+        if (talk) talk.text += joint + body;
       } catch (e) {
         if (wav && target) keep(wav, target);
         setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setPending((n) => n - 1);
+        bump(-1);
       }
     });
   }
@@ -652,7 +860,7 @@ export function VoiceStrip() {
     setKeptCount(0);
     setError(null);
     for (const { wav, target } of clips) {
-      setPending((n) => n + 1);
+      bump(1);
       chain.current = chain.current.then(async () => {
         try {
           const text = await hear(wav, target);
@@ -661,7 +869,7 @@ export function VoiceStrip() {
           keep(wav, target);
           setError(e instanceof Error ? e.message : String(e));
         } finally {
-          setPending((n) => n - 1);
+          bump(-1);
         }
       });
     }
@@ -818,7 +1026,7 @@ export function VoiceStrip() {
           : phase === "speaking"
             ? "speaking"
             : phase === "streaming"
-              ? `dictating${pending ? " · transcribing…" : ""}`
+              ? `${!talking ? "dictating" : replying ? "speaking" : talkSession?.activity === "working" ? `${talking.title} is working` : `talking → ${talking.title}`}${pending ? " · transcribing…" : ""}`
               : "voice";
   const hot = phase === "recording" || phase === "streaming";
   const message = error ?? reply;
@@ -847,11 +1055,24 @@ export function VoiceStrip() {
           <button
             className="sb-item"
             onClick={() => (phase === "streaming" ? stopStream() : void startStream())}
-            disabled={!ready?.ready || (phase !== "idle" && phase !== "streaming")}
+            disabled={!ready?.ready || !!talking || (phase !== "idle" && phase !== "streaming")}
             title={phase === "streaming" ? "stop listening" : `keep listening and type into the session in view at every pause (or tap ${DICTATE_KEY})`}
-            style={{ color: hot ? "var(--warn)" : undefined }}
+            style={{ color: hot && !talking ? "var(--warn)" : undefined }}
           >
-            {phase === "streaming" ? "stop" : "dictate"}
+            {phase === "streaming" && !talking ? "stop" : "dictate"}
+          </button>
+          <button
+            className="sb-item"
+            onClick={() => (talking ? stopStream() : startTalk())}
+            disabled={!ready?.ready || (phase !== "idle" && !talking)}
+            title={
+              talking
+                ? `stop talking with ${talking.title} (or tap ${DICTATE_KEY}); words not sent yet stay in its prompt`
+                : "talk with the session in view: a pause sends what you said, and the start of its reply is read back to you. Talk over the reply to stop it"
+            }
+            style={{ color: talking ? "var(--warn)" : undefined }}
+          >
+            {talking ? "end talk" : "talk"}
           </button>
           <span onMouseEnter={() => openVocab(true)} onMouseLeave={() => openVocab(false)} style={{ display: "flex", height: "100%" }}>
             <button

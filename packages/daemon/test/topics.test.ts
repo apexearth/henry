@@ -143,6 +143,9 @@ describe("topics", () => {
   test("the hook answers a prompt with Claude Code's additionalContext shape", () => {
     expect(hooks.hookOutput({})).toBeUndefined();
     expect(hooks.hookOutput({ context: "x" })).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "x" } });
+    // Mail on a tool call names that hook, and mail at a Stop sends the session back to work.
+    expect(hooks.hookOutput({ context: "x", event: { hookEvent: "PostToolUse" } as never })).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "x" } });
+    expect(hooks.hookOutput({ block: "mail" })).toEqual({ decision: "block", reason: "mail" });
   });
 
   test("the hook script prints the daemon's hook output and nothing else", async () => {
@@ -515,7 +518,7 @@ describe("the coordinator's tools", () => {
     const t = await topic("tools");
     const coord = topics.coordinatorOf(t.id)!;
     const plain = (await rpc("plain", "tools/list")).result.tools!.map((x) => x.name);
-    expect(plain).toEqual(["henry_activity", "henry_attention", "henry_ask", "henry_sessions", "henry_message"]);
+    expect(plain).toEqual(["henry_activity", "henry_attention", "henry_ask", "henry_sessions", "henry_message", "henry_mail"]);
     const mine = (await rpc(coord.id, "tools/list")).result.tools!.map((x) => x.name);
     expect(mine).toEqual(["henry_activity", "henry_attention", "henry_ask", "henry_topic", "henry_session", "henry_brief", "henry_membership", "henry_prompt"]);
     const refused = await rpc("plain", "tools/call", { name: "henry_topic", arguments: {} });

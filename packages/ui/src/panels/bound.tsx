@@ -4,7 +4,7 @@ import { FlagsPanel } from "./Flags";
 import { HistoryPanel } from "./History";
 import { NotesPanel } from "./Notes";
 import { UsagePanel } from "./Usage";
-import { useHistory } from "../history";
+import { useHistory, useMail } from "../history";
 import { showSession } from "../dock";
 import { answerNote, deferNote, markFlagsRead, removeNote, setActive, useStore } from "../ws";
 
@@ -49,7 +49,8 @@ export function BoundNotes() {
 export function BoundHistory() {
   const active = useStore((s) => s.activeSessionId);
   const { history, loading, refresh } = useHistory(active);
-  return <HistoryPanel sessionId={active} history={history} loading={loading} onRefresh={refresh} />;
+  const mail = useMail(active);
+  return <HistoryPanel sessionId={active} history={history} mail={mail} loading={loading} onRefresh={refresh} />;
 }
 
 export function BoundUsage() {

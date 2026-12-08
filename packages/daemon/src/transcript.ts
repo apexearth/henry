@@ -360,6 +360,13 @@ interface TranscriptLine {
   };
 }
 
+/** Whoever wants a session's own words as they are written (talk.ts reads them out). Injected,
+ * so this module stays clear of the voice. */
+let said: ((sessionId: string, text: string, at: number) => void) | undefined;
+export function onAssistantText(cb: typeof said): void {
+  said = cb;
+}
+
 /** Returns true when usage totals changed. */
 function handleLine(tail: Tail, raw: string): boolean {
   let line: TranscriptLine;
@@ -382,6 +389,11 @@ function handleLine(tail: Tail, raw: string): boolean {
     return true;
   }
   if (line.type !== "assistant") return false;
+  if (said && line.isSidechain !== true && Array.isArray(line.message?.content)) {
+    for (const block of line.message.content as { type?: unknown; text?: unknown }[]) {
+      if (block?.type === "text" && typeof block.text === "string") said(tail.sessionId, block.text, lineTime(line));
+    }
+  }
   const usage = line.message?.usage;
   if (!usage) return false;
   if (line.isSidechain !== true) {

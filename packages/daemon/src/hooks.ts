@@ -11,10 +11,12 @@ import * as activity from "./activity";
 import * as db from "./db";
 import * as engagement from "./engagement";
 import * as git from "./git";
+import * as mail from "./mail";
 import * as notes from "./notes";
 import * as rules from "./rules";
 import { broadcast } from "./server";
 import { sessions } from "./sessions";
+import * as talk from "./talk";
 import * as topics from "./topics";
 import * as transcript from "./transcript";
 
@@ -22,16 +24,22 @@ export interface IngestResult {
   event?: HenryEvent;
   flag?: Flag;
   /** Text for Claude Code to add to the prompt being submitted: the session's topic, when it
-   * changed since its last prompt (topics.ts), and its notes still open on your list (notes.ts).
-   * Only ever set on UserPromptSubmit. */
+   * changed since its last prompt (topics.ts), its notes still open on your list (notes.ts), and
+   * that the prompt was spoken and the reply will be heard (talk.ts), all on UserPromptSubmit; and
+   * mail from other sessions (mail.ts), on that or on a PostToolUse. */
   context?: string;
+  /** A Stop that is not the end: the session has mail, and carries on with this as the reason.
+   * Not a safeguard's deny: nothing the session wanted to do is refused. */
+  block?: string;
 }
 
 /** The hook's answer on stdout, in the shape Claude Code reads; the hook scripts print a body
- * only when it starts this way, so an older daemon's `{"ok":true}` is never mistaken for one. */
+ * only when it starts one of these two ways, so an older daemon's `{"ok":true}` is never
+ * mistaken for one. */
 export function hookOutput(r: IngestResult): object | undefined {
+  if (r.block) return { decision: "block", reason: r.block };
   if (!r.context) return undefined;
-  return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: r.context } };
+  return { hookSpecificOutput: { hookEventName: r.event?.hookEvent ?? "UserPromptSubmit", additionalContext: r.context } };
 }
 
 type Dict = Record<string, unknown>;
@@ -146,19 +154,30 @@ function ingestHookInner(body: HookBody): IngestResult {
   } catch (e) {
     console.error("[hook] rules.classify failed:", e);
   }
+  // Marked on the stored prompt, so the reply is still read out if the daemon restarts mid-turn.
+  const heard = hookEvent === "UserPromptSubmit" ? talk.contextFor(session.id, str(payload.prompt), event.ts) : undefined;
+  if (heard) payload.henrySpoken = true;
   // Classification saw the whole payload; only what outlives this call is trimmed.
   event.payload = capPayload(payload);
 
   db.insertEvent(event);
   broadcast({ type: "event", event });
   if (hookEvent === "Stop") transcript.catchUp(session.id);
-  activity.note(session.id, hookEvent, payload, event.ts);
+  let post: mail.HookAnswer = {};
+  try {
+    post = mail.onHook(session, hookEvent, payload, event.ts);
+  } catch (e) {
+    console.error("[hook] mail failed:", e);
+  }
+  // A Stop answered with mail is not the end of the turn: the session is still working.
+  if (!post.block) activity.note(session.id, hookEvent, payload, event.ts);
   // A process ended to put its session to sleep (sleep.ts) is not you leaving it: your prompts
   // and last keystroke carry on into the wake.
   const asleep = hookEvent === "SessionEnd" && !!session.asleepSince;
   if (!asleep) engagement.note(session.id, hookEvent, event.ts, str(payload.prompt));
-  const result: IngestResult = { event };
+  const result: IngestResult = { event, context: hookEvent === "UserPromptSubmit" ? undefined : post.context, block: post.block };
   if (hookEvent === "UserPromptSubmit") {
+    const mailed = post.context;
     try {
       result.context = topics.contextFor(session.id);
       topics.onPrompt(session.id, str(payload.prompt) ?? "");
@@ -172,16 +191,19 @@ function ingestHookInner(body: HookBody): IngestResult {
     } catch (e) {
       console.error("[hook] notes reminder failed:", e);
     }
+    if (heard) result.context = result.context ? `${result.context}\n\n${heard}` : heard;
+    if (mailed) result.context = result.context ? `${result.context}\n\n${mailed}` : mailed;
   }
-  // stop_hook_active: Claude stopping again because another Stop hook sent it back; the turn the
-  // coordinator asked for ends with the plain Stop.
-  if (hookEvent === "Stop" && !payload.stop_hook_active) {
+  // stop_hook_active: Claude stopping again because a Stop hook sent it back; the turn ends with
+  // the plain Stop, or with the one after Henry's own mail sent it back.
+  if (hookEvent === "Stop" && !post.block && (!payload.stop_hook_active || post.resumed)) {
     topics.onStop(session.id).catch((e) => console.error("[hook] topic reply failed:", e));
     try {
       notes.onStop(session, str(payload.last_assistant_message), event.ts);
     } catch (e) {
       console.error("[hook] notes from turn failed:", e);
     }
+    talk.onStop(session, str(payload.last_assistant_message), event.ts).catch((e) => console.error("[hook] spoken reply failed:", e));
   }
 
   if (event.severity !== "info") {

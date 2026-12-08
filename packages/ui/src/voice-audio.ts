@@ -108,6 +108,9 @@ export class Segmenter {
   }
 }
 
+/** Whether a block has a voice in it, by the segmenter's own measure. */
+export const voiced = (block: Float32Array, above = VOICED_RMS): boolean => rms(block) > above;
+
 function rms(block: Float32Array): number {
   let sum = 0;
   for (let i = 0; i < block.length; i++) sum += block[i]! * block[i]!;

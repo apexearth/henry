@@ -10,6 +10,7 @@ import type { Notice, ServerMessage } from "@henry/shared";
 import { config } from "./config";
 import { askBackend } from "./overseer";
 import { sessions } from "./sessions";
+import { answersAloud } from "./talk";
 import { conversationTail, speak } from "./voice";
 
 /** The Stop hook can beat the transcript's last line to disk. */
@@ -37,6 +38,8 @@ const inFlight = new Map<string, AbortController>();
 
 export function onNotice(n: Notice): void {
   if (!config.voice.announce || n.kind === "remind" || n.peer || n.said) return;
+  // Its reply is being read out in talk mode: a line about it would say the same thing again.
+  if (n.kind === "waiting" && answersAloud(n.sessionId)) return;
   inFlight.get(n.sessionId)?.abort();
   const ctrl = new AbortController();
   inFlight.set(n.sessionId, ctrl);

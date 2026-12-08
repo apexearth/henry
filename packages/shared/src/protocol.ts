@@ -1,5 +1,5 @@
 // WebSocket protocol (/ws) and REST shapes. Every frame is one JSON object with a `type`.
-import type { Attention, Flag, HenryConfig, HenryEvent, Notice, Note, PeerStatus, RepoState, Session, SessionKind, SessionUsage, Topic, Usage } from "./types";
+import type { Attention, Flag, HenryConfig, HenryEvent, Mail, Notice, Note, PeerStatus, RepoState, Session, SessionKind, SessionUsage, TalkSay, Topic, Usage } from "./types";
 
 export type ClientMessage =
   /** `reqId` is echoed on the pty:scrollback reply; a daemon relaying for several windows needs it, the UI does not. */
@@ -114,6 +114,10 @@ export type ServerMessage =
   | { type: "attention:update"; attention: Attention }
   /** A session needs the user (daemon/notify.ts); a window with permission raises an OS notification. */
   | { type: "notify"; notice: Notice }
+  /** A piece of a session's reply to a spoken turn, for the window in talk mode with it to play. */
+  | { type: "talk:say"; say: TalkSay }
+  /** A message between sessions was stored or changed state (mail.ts). */
+  | { type: "mail"; mail: Mail }
   | { type: "repos:update"; sessionId: string; repos: RepoState[] }
   /** The whole table: on connect and when the 7d window moves. */
   | { type: "usage:update"; usage: Usage }

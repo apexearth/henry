@@ -223,6 +223,8 @@ stdout, split on spaces, and two are known to work:
   `"tts": "uv run C:/…/henry/scripts/kokoro-tts.py --voice af_heart"`. With an NVIDIA card,
   run `uv run scripts/kokoro-tts-cuda.py --prepare` once (about 2 GB of CUDA wheels and a
   converted model) and name `kokoro-tts-cuda.py` instead; long answers come back in half the time.
+  For talk mode, set `voice.ttsServe` to the same line with `--serve` on the end: the model
+  then stays loaded while you are talking, and a reply starts without waiting for it to load.
 
 ## What a session can ask Henry
 
@@ -235,8 +237,11 @@ MCP tools, loopback only, on sessions Henry starts:
 - `henry_fetch_file(from, path, to?)`, only on a machine paired with another: copy a file
   from that machine into this session's folder. The other machine is only read.
 - `henry_sessions(filter?)` and `henry_message(to, text)`: find another session, here or on a
-  paired machine, and message it. The message is typed into its input once its turn is over,
-  marked as from the sender, and the answer comes back the same way.
+  paired machine, and message it. Henry keeps the message until that session has read it and
+  hands it over behind the terminal: at once if the session is idle, at its next step if it is
+  working. The answer comes back the same way.
+- `henry_mail()`: a session's own mailbox, with whether what it sent was read. You read the same
+  under "mail" in its History tab.
 
 That is all of it. Sessions cannot otherwise type into each other or change Henry's config.
 

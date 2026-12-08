@@ -5,11 +5,14 @@
 // (GET /api/history) and are rendered here — prose in full, tool calls as one line each, tool
 // results folded until asked for. Newest at the bottom, like the chat it is.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { History, HistoryBlock, HistoryTurn } from "@henry/shared";
+import type { History, HistoryBlock, HistoryTurn, Mail } from "@henry/shared";
 
 export interface HistoryPanelProps {
   sessionId: string | null;
   history?: History;
+  /** What other sessions sent this one and it sent them, newest first. It reaches a session
+   * through its hooks, so it is in neither the terminal nor the turns above. */
+  mail?: Mail[];
   loading: boolean;
   onRefresh: () => void;
 }
@@ -97,8 +100,34 @@ function Turn({ turn, find, tools }: { turn: HistoryTurn; find: string; tools: b
   );
 }
 
-export function HistoryPanel({ sessionId, history, loading, onRefresh }: HistoryPanelProps) {
+const MAIL_STATE: Record<Mail["state"], string> = { waiting: "not read yet", handed: "with its machine", delivered: "read", failed: "not delivered" };
+
+function Letter({ mail, mine, find }: { mail: Mail; mine: boolean; find: string }) {
+  const other = mine ? `to ${mail.toTitle}${mail.toMachine ? ` on ${mail.toMachine}` : ""}` : mail.notice ? "Henry" : `from ${mail.fromTitle}${mail.fromMachine ? ` on ${mail.fromMachine}` : ""}`;
+  const owed = mail.state === "waiting" || mail.state === "failed";
+  return (
+    <div style={st.turn(mine)}>
+      <div style={st.meta}>
+        <span style={st.who(mine)}>{other}</span>
+        <span>{time(mail.ts)}</span>
+        <span style={{ color: mail.state === "failed" ? "var(--alarm)" : owed ? "var(--warn)" : undefined }} title={mail.note}>
+          {MAIL_STATE[mail.state]}{mail.note && mail.state !== "handed" ? ` · ${mail.note}` : ""}
+        </span>
+      </div>
+      <div style={st.prose}><Lit text={mail.text} find={find} /></div>
+    </div>
+  );
+}
+
+export function HistoryPanel({ sessionId, history, mail = [], loading, onRefresh }: HistoryPanelProps) {
   const [find, setFind] = useState("");
+  const [showMail, setShowMail] = useState(false);
+  const unread = mail.filter((m) => m.state === "waiting").length;
+  const letters = useMemo(() => {
+    const needle = find.trim().toLowerCase();
+    const kept = needle ? mail.filter((m) => [m.text, m.fromTitle, m.toTitle].some((v) => v.toLowerCase().includes(needle))) : mail;
+    return [...kept].reverse();
+  }, [mail, find]);
   const [tools, setTools] = useState(true);
   const [subagents, setSubagents] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -126,7 +155,7 @@ export function HistoryPanel({ sessionId, history, loading, onRefresh }: History
     const ro = new ResizeObserver(pin);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [turns]);
+  }, [turns, letters, showMail]);
 
   if (!sessionId) return <div style={st.empty}>No session selected.</div>;
 
@@ -134,8 +163,17 @@ export function HistoryPanel({ sessionId, history, loading, onRefresh }: History
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       <div style={st.bar}>
         <input style={st.find} placeholder="find" value={find} onChange={(e) => setFind(e.target.value)} />
-        <button style={st.toggle(tools)} onClick={() => setTools(!tools)} title="show tool calls and their results">tools</button>
-        <button style={st.toggle(subagents)} onClick={() => setSubagents(!subagents)} title="show turns written by subagents">subagents</button>
+        {(mail.length > 0 || showMail) && (
+          <button
+            style={st.toggle(showMail)}
+            onClick={() => setShowMail(!showMail)}
+            title="what other sessions sent this one and it sent them; mail reaches a session behind the terminal, so this is where to read it"
+          >
+            mail{unread ? ` (${unread})` : ""}
+          </button>
+        )}
+        {!showMail && <button style={st.toggle(tools)} onClick={() => setTools(!tools)} title="show tool calls and their results">tools</button>}
+        {!showMail && <button style={st.toggle(subagents)} onClick={() => setSubagents(!subagents)} title="show turns written by subagents">subagents</button>}
         <button style={st.toggle(false)} onClick={onRefresh} title="re-read the transcript">{loading ? "…" : "↻"}</button>
       </div>
       <div
@@ -146,12 +184,14 @@ export function HistoryPanel({ sessionId, history, loading, onRefresh }: History
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {history?.reason && <div style={st.empty}>{history.reason}</div>}
-        {!history?.reason && !turns.length && (
+        {showMail && !letters.length && <div style={st.empty}>{find ? "nothing here matches." : "no mail with other sessions."}</div>}
+        {showMail && letters.map((m) => <Letter key={m.id} mail={m} mine={m.from === sessionId && !m.fromMachine} find={find.trim()} />)}
+        {!showMail && history?.reason && <div style={st.empty}>{history.reason}</div>}
+        {!showMail && !history?.reason && !turns.length && (
           <div style={st.empty}>{loading ? "reading the transcript…" : find ? "nothing here matches." : "no turns yet."}</div>
         )}
-        {history && !history.complete && !find && <div style={st.note}>older turns are further back than this window reaches</div>}
-        {turns.map((t) => <Turn key={t.uuid} turn={t} find={find.trim()} tools={tools} />)}
+        {!showMail && history && !history.complete && !find && <div style={st.note}>older turns are further back than this window reaches</div>}
+        {!showMail && turns.map((t) => <Turn key={t.uuid} turn={t} find={find.trim()} tools={tools} />)}
       </div>
     </div>
   );

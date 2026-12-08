@@ -4,13 +4,33 @@
 // alternate screen has no scrollback: there is nothing above the frame for the window to scroll
 // back into. The turns still exist in the transcript, so the History panel reads them from there.
 import { useEffect, useState } from "react";
-import type { History } from "@henry/shared";
+import type { History, Mail } from "@henry/shared";
 import { useStore } from "./ws";
 
 export async function fetchHistory(sessionId: string): Promise<History> {
   const r = await fetch(`/api/history?sessionId=${encodeURIComponent(sessionId)}`);
   if (!r.ok) return { sessionId, turns: [], complete: true, reason: `daemon answered ${r.status}` };
   return (await r.json()) as History;
+}
+
+/** What one session was sent by other sessions and sent them (GET /api/mail), newest first,
+ * refetched whenever any message is stored or changes state. Since mail reaches a session through
+ * its hooks and not its input, this is the one place the user can read it. */
+export function useMail(sessionId: string | null): Mail[] {
+  const seq = useStore((s) => s.mailSeq);
+  const [mail, setMail] = useState<{ sessionId: string; list: Mail[] }>();
+  useEffect(() => {
+    if (!sessionId) return setMail(undefined);
+    let on = true;
+    fetch(`/api/mail?sessionId=${encodeURIComponent(sessionId)}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => on && setMail({ sessionId, list: Array.isArray(list) ? (list as Mail[]) : [] }))
+      .catch(() => {});
+    return () => {
+      on = false;
+    };
+  }, [sessionId, seq]);
+  return mail && mail.sessionId === sessionId ? mail.list : [];
 }
 
 /**
