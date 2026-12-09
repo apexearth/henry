@@ -632,6 +632,69 @@ export async function transcribe(wav: Uint8Array, sessionId?: string, after?: st
   }
 }
 
+/** Fewer words than this is "yes, go ahead": nothing to reconstruct, and not worth the wait. */
+const TIDY_MIN_WORDS = 6;
+const TIDY_TIMEOUT_MS = 10_000;
+const TIDY_REPLY_CHARS = 1_500;
+const TIDY_NAMES = 80;
+const TIDY_MAX_CHARS = 8_000;
+
+export const TIDY_PROMPT = `You are given what a developer said aloud to their coding agent, as speech-to-text. It was transcribed in short pieces cut at each pause, so sentences are broken in the wrong places, punctuation is missing or wrong, and some words are misheard. Write it out as they meant to say it.
+
+Fix punctuation, capitals and sentence breaks. Join fragments that are one sentence. Where a word is clearly a mishearing of one of the known names, or of something in the agent's last message, put the right word. Drop a false start they immediately corrected, and filler such as "um" and a stuttered repeat. Keep their own words and order everywhere else: do not rephrase, shorten, summarize, add anything, or answer what they asked. When unsure whether a word is wrong, leave it.
+
+Reply with the corrected text only, on one line, with no quotes and no comment.`;
+
+const wordsOf = (s: string) => s.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean);
+
+/** Whether a tidied text is still what was said: about as long, and mostly the same words. A
+ * model that answered the question, or summarized it, fails both. */
+export function tidyHolds(raw: string, tidied: string): boolean {
+  const before = wordsOf(raw);
+  const after = wordsOf(tidied);
+  if (!after.length || after.length < before.length * 0.6 || after.length > before.length * 1.25) return false;
+  const said = new Set(before);
+  return after.filter((w) => said.has(w)).length >= after.length * 0.7;
+}
+
+/** The last thing the session wrote to the user, which is what they are most likely answering. */
+function lastReply(sessionId: string): string {
+  try {
+    const { turns } = readHistory(sessionId, SAID_TURNS * 4);
+    for (const t of turns.filter((t) => !t.sidechain && t.role === "assistant").reverse()) {
+      const text = t.blocks.filter((b) => b.kind === "text").map((b) => b.text).join(" ");
+      if (text.trim()) return oneLine(text, TIDY_REPLY_CHARS);
+    }
+  } catch {
+    // no transcript yet
+  }
+  return "";
+}
+
+/**
+ * A whole dictated turn read once, as a turn. Each clip was transcribed alone, so nothing until
+ * here has seen the sentence it belongs to. Whatever goes wrong (no backend, a slow one, an
+ * answer that is not the same words) the text comes back as it was heard: the pass may improve
+ * what you said and must never lose it.
+ */
+export async function tidy(text: string, sessionId?: string): Promise<string> {
+  const raw = relaySafe(text, TIDY_MAX_CHARS);
+  if (wordsOf(raw).length < TIDY_MIN_WORDS) return raw;
+  const names = (await vocabulary(sessionId)).slice(0, TIDY_NAMES).map((t) => t.term);
+  const reply = sessionId ? lastReply(sessionId) : "";
+  const user = [names.length ? `Known names: ${names.join(", ")}.` : "", reply ? `The agent's last message to them: ${reply}` : "", `What they said (speech-to-text): ${raw}`].filter(Boolean).join("\n\n");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIDY_TIMEOUT_MS);
+  try {
+    const out = relaySafe((await askBackend(TIDY_PROMPT, user, ctrl.signal, config.voice.announceModel ?? "claude-haiku-5-5")) ?? "", TIDY_MAX_CHARS);
+    return tidyHolds(raw, out) ? out : raw;
+  } catch {
+    return raw;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The answer as WAV bytes. A configured `tts` command reads text on stdin and writes a WAV on
  * stdout (that is how Kokoro and Piper are wired in); otherwise the platform voice writes a file. */
 export async function speak(text: string): Promise<Uint8Array> {

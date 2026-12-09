@@ -8,20 +8,33 @@ strip, records and plays.
   utterance on release. A tap of the dictation key (under 300 ms), or the strip's "dictate"
   button, keeps the microphone open until the next tap: a worklet hands raw audio to a
   segmenter that cuts a clip at each pause (700 ms, shorter once a clip passes 15 s, and a hard
-  cut at 25 s), and each clip is transcribed and typed into the session in view at the moment
-  of the pause, in order, unsent, without moving focus. Raw samples rather than MediaRecorder,
+  cut at 25 s), and each clip is transcribed, in order, into an overlay above the strip. Raw samples rather than MediaRecorder,
   because restarting a recorder to cut a clip loses the audio in between. The mic is open only
   because you turned it on, shown in the warn colour the whole time, and it turns itself off
-  after ten minutes without a word. Turning it off by hand (the button or the key) gives the
+  after ten minutes without a word. When dictation or talk mode ends, the microphone and the
+  audio context are closed at once, not kept warm as after a hold, because an open capture
+  keeps the system in call audio. Turning it off by hand (the button or the key) gives the
   keyboard to the session in view, so Enter sends; the ten-minute timeout moves nothing.
+- **What you say waits in the window until it is whole.** Continuous dictation and talk mode
+  type nothing into a session while you speak: the words collect in the overlay, where they
+  can be thrown away ("discard") and where nothing has to be deleted from a prompt to change
+  them. When the turn ends (a pause in talk mode, stopping in dictation) the daemon reads all
+  of it once (`tidy`, on the announce model) with your vocabulary and the session's last
+  message beside it: punctuation, sentence breaks, fragments joined, clear mishearings put
+  right, your wording otherwise kept. The result is typed into the session in one piece, on
+  one line. A turn of a few words skips the pass, and one whose result is not about as long
+  and mostly the same words (`tidyHolds`: the model answered or summarized), or that takes
+  over ten seconds, goes in as it was heard. A held key is one clip, heard whole by whisper,
+  and is typed straight in.
 - **Clips join into sentences.** Whisper hears each clip as a whole utterance, so a clip cut at a
   breath ends in "..." or a full stop and the next starts with a capital. The last 200
-  characters a run typed end the next clip's whisper prompt, without their final full stop
+  characters a run heard end the next clip's whisper prompt, without their final full stop
   (taken out of the vocabulary's room, since whisper cuts an overlong prompt from the front):
   given an unfinished sentence, whisper itself starts a continuation in lower case and a new
   sentence with a capital. Every "..." is dropped and the word after it lowercased, except "I"
   and vocabulary names (`smoothDictation`). A clip's final full stop is held back until the next
-  clip: a lower-case start drops it, anything else types it first, and stopping types it.
+  clip: a lower-case start drops it, anything else puts it in first, and the end of the turn
+  puts it in.
 - **A clip is never lost to a busy machine.** Bun closes a connection after 10 s without a byte,
   pending handler or not, so voice routes lift that limit and whisper gets two minutes. The
   window retries a failed transcription three times over about twelve seconds (a daemon
@@ -131,7 +144,10 @@ strip, records and plays.
 - **Talk mode is a conversation with one session** (`daemon/talk.ts`; "talk" in the strip). It
   is continuous dictation bound to the session in view when you turned it on, and it stays
   with that session while you look at others, so the rail tints its row in the open-microphone
-  colour. Each pause types the words, and 1.6 s without a word ends your turn and sends it. The daemon marks the turn as
+  colour. Each pause adds its words to the overlay, and 1.6 s without a word ends your turn:
+  the daemon tidies it, types it and sends it. A send that is refused keeps the words in the
+  overlay, ahead of what you say next, and is tried again every few seconds; ending talk mode
+  types what was not sent into the session's prompt, unsent. The daemon marks the turn as
   spoken before the Enter (in memory and on the stored prompt event, so a daemon restart
   mid-turn does not lose it), and the prompt hook that follows adds a note to that prompt
   alone: everything you write this turn is heard, so say one line before long work, speak up

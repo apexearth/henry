@@ -164,4 +164,18 @@ describe("talk mode", () => {
     await Bun.sleep(400);
     expect(inbox.some((m) => m.type === "talk:say")).toBe(false);
   });
+
+  test("words still in the window are typed by the send, and their turn is a spoken one", async () => {
+    const res = await post("/api/voice/talk", { sessionId, text: "echo heard", type: true });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { text?: string }).text).toBe("echo heard");
+    const out = (await (await hook(sessionId, "UserPromptSubmit", { prompt: "echo heard" })).json()) as { hookSpecificOutput?: { additionalContext?: string } };
+    expect(out.hookSpecificOutput?.additionalContext).toContain("talk mode");
+  });
+
+  test("a few words come back from tidying as they were heard, on one line", async () => {
+    const res = await post("/api/voice/tidy", { sessionId, text: "go\nahead" });
+    expect(((await res.json()) as { text?: string }).text).toBe("go ahead");
+    expect((await post("/api/voice/tidy", { text: " " })).status).toBe(400);
+  });
 });

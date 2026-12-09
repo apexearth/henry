@@ -785,21 +785,39 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
           return json({ error: e instanceof Error ? e.message : String(e) }, 502);
         }
       }
-      // Talk mode: the window typed what you said into the session as you said it, and you have
-      // stopped talking. The turn is marked as spoken before the Enter, so the prompt hook that
-      // follows finds it. The one place Henry presses Enter, on words that are yours, in a mode
-      // you turned on for this session.
+      // A dictated turn, whole, before it goes anywhere: read once as a turn and given back
+      // cleaned up, or as it was heard when that cannot be done.
+      if (req.method === "POST" && pathname === "/api/voice/tidy") {
+        const body = (await readJson(req)) as { sessionId?: string; text?: string };
+        if (!body?.text?.trim()) return json({ error: "text required" }, 400);
+        return json({ text: await voice.tidy(body.text, body.sessionId) });
+      }
+      // Talk mode: you have stopped talking. With `type`, what you said is still in the window:
+      // it is tidied and typed here; without, the window typed it already. The turn is marked as
+      // spoken before the Enter, so the prompt hook that follows finds it. The one place Henry
+      // presses Enter, on words that are yours, in a mode you turned on for this session.
       if (req.method === "POST" && pathname === "/api/voice/talk") {
         const why = voice.unavailable();
         if (why) return json({ error: why }, 503);
-        const body = (await readJson(req)) as { sessionId?: string; text?: string };
+        const body = (await readJson(req)) as { sessionId?: string; text?: string; type?: boolean };
         if (!body?.sessionId || !body.text?.trim()) return json({ error: "sessionId and text required" }, 400);
         const refused = talk.refusal(sessions.get(body.sessionId));
         if (refused) return json({ error: refused }, 409);
-        talk.begin(body.sessionId, body.text);
+        let text = body.text;
+        if (body.type) {
+          text = await voice.tidy(body.text, body.sessionId);
+          // Tidying takes seconds, and the session may have put up a prompt of its own since.
+          const late = talk.refusal(sessions.get(body.sessionId));
+          if (late) return json({ error: late }, 409);
+          sessions.write(body.sessionId, text);
+          engagement.input(body.sessionId, text);
+        }
+        talk.begin(body.sessionId, text);
+        // Apart from the words: an Enter in the same burst is taken as a pasted newline.
+        if (body.type) await Bun.sleep(150);
         sessions.write(body.sessionId, "\r");
         engagement.input(body.sessionId, "\r");
-        return json({ ok: true });
+        return json({ ok: true, text });
       }
       // A window turned talk mode on or off: the voice loads while you say your first words,
       // and is let go when you are done.

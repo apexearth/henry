@@ -179,8 +179,19 @@ addEventListener("keydown", (e) => {
   parent.postMessage({ key: { key, metaKey, ctrlKey, shiftKey, altKey } }, "*");
 });
 
+// In a popped-out peek the frame's parent is that window, but the code that posts to it still
+// runs in the window that opened it, and a message's source is whoever ran the post.
+const fromHenry = (w) => {
+  if (w === parent) return true;
+  try {
+    return !!parent.opener && w === parent.opener;
+  } catch {
+    return false;
+  }
+};
+
 addEventListener("message", async (e) => {
-  if (e.source !== parent) return;
+  if (!fromHenry(e.source)) return;
   if (typeof e.data.find === "string") return void find(e.data.find, e.data.n | 0);
   if (typeof e.data.zoom === "number") {
     if (e.data.zoom === zoom) return;

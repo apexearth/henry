@@ -1,7 +1,7 @@
 // Answer parsing and session matching (src/voice.ts). Pure: no whisper, no daemon, no audio.
 import { describe, expect, test } from "bun:test";
 import type { Session } from "@henry/shared";
-import { biasFrom, canonicalize, conversationNames, hasSpeech, withoutStockPhrases, matchSession, parseAnswer, recentThread, relaySafe, remember, resetThreadForTests, resolveOpen, smoothDictation, threadBlock } from "../src/voice";
+import { biasFrom, canonicalize, conversationNames, hasSpeech, withoutStockPhrases, matchSession, parseAnswer, recentThread, relaySafe, remember, resetThreadForTests, resolveOpen, smoothDictation, threadBlock, tidyHolds } from "../src/voice";
 
 const session = (id: string, title: string) => ({ id, title }) as Session;
 
@@ -197,6 +197,18 @@ describe("smoothDictation", () => {
     expect(smoothDictation("and... I'm not sure", [])).toBe("and I'm not sure");
     expect(smoothDictation("wait... Henry knows", terms)).toBe("wait Henry knows");
     expect(smoothDictation("the... API calls", [])).toBe("the API calls");
+  });
+});
+
+describe("tidyHolds", () => {
+  const raw = "so the thing is. the segment or cuts it every pause and then. nothing reads the hole thing";
+  test("the same words put right hold", () => {
+    expect(tidyHolds(raw, "So the thing is, the segmenter cuts at every pause, and then nothing reads the whole thing.")).toBe(true);
+  });
+  test("an answer, a summary or nothing does not", () => {
+    expect(tidyHolds(raw, "You're right, I can add a second pass that rereads the turn before it is sent.")).toBe(false);
+    expect(tidyHolds(raw, "The segmenter cuts.")).toBe(false);
+    expect(tidyHolds(raw, "")).toBe(false);
   });
 });
 
