@@ -84,6 +84,39 @@ describe("henry_sessions", () => {
   });
 });
 
+describe("mail for an asleep session", () => {
+  const asleep = s("a7770000-aaaa", "Sleeper", { activity: undefined, asleepSince: Date.now() - 3_600_000 });
+
+  test("the line that wakes it is typed, the sender is told it is being woken, and the prompt it fires on waking carries the mail", async () => {
+    fake();
+    local = [me, asleep];
+    const out = await messages.send({ to: "a7770000", text: "are you there?" }, ctx);
+    expect(out).toContain("is asleep, so Henry is waking it");
+    expect(typed).toEqual([{ to: asleep.id, text: '[mail from "Planner" [me000000]]', send: true }]);
+    expect(states(asleep.id)).toEqual(["waiting"]);
+    const got = mail.onHook(asleep, "UserPromptSubmit", { prompt: typed[0]!.text }, Date.now());
+    expect(got.context).toContain("are you there?");
+    expect(states(asleep.id)).toEqual(["delivered"]);
+  });
+
+  test("still asleep with the line waiting, it is asked back again, and not sooner than a minute", async () => {
+    fake();
+    local = [me, asleep];
+    const woke: string[] = [];
+    let queued = false;
+    mail.setDepsForTests({ local: () => local, type: (to, text, send) => void typed.push({ to: to.id, text, send }), typing: () => queued, input: () => undefined, wake: (id) => void woke.push(id), post: () => undefined });
+    const t0 = Date.now();
+    await messages.send({ to: "a7770000", text: "are you there?" }, ctx);
+    queued = true;
+    mail.sweep(t0 + 30_000);
+    expect(woke).toEqual([]);
+    mail.sweep(t0 + 61_000);
+    mail.sweep(t0 + 70_000);
+    expect(woke).toEqual([asleep.id]);
+    expect(typed).toHaveLength(1);
+  });
+});
+
 describe("henry_message", () => {
   test("to an idle session: one short line is typed, and the prompt it fires carries the message", async () => {
     fake();

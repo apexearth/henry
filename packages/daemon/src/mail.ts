@@ -55,6 +55,8 @@ export interface Deps {
   /** What sits unsent in the session's input. */
   input(id: string): string | undefined;
   enter(id: string): void;
+  /** Start an asleep session again. */
+  wake(id: string): void;
   /** POST /api/message to that machine, or undefined when it is not connected. */
   post(machine: string, body: unknown): Promise<Response> | undefined;
 }
@@ -66,6 +68,7 @@ const real: Deps = {
   untype: (id) => topics.unqueue(id, NUDGE),
   input: (id) => screens.inputText(id),
   enter: (id) => sessions.write(id, "\r"),
+  wake: (id) => sessions.want(id),
   post: (machine, body) => federation.linkNamed(machine)?.http("POST", "/api/message", JSON.stringify(body)),
 };
 let deps = real;
@@ -197,7 +200,15 @@ function reach(s: Session, now = Date.now()): Placed {
   }
   heldTold.delete(s.id);
   if (!s.asleepSince && !between(s)) return "working";
-  if (deps.typing(s.id)) return "waking";
+  if (deps.typing(s.id)) {
+    // Queuing the line asked for an asleep session back. Still asleep, that wake did not take
+    // (a daemon restart, a start that failed), and nothing else would ask again.
+    if (s.asleepSince && now - (nudgedAt.get(s.id) ?? 0) >= timing.renudgeMs) {
+      nudgedAt.set(s.id, now);
+      deps.wake(s.id);
+    }
+    return "waking";
+  }
   // The line is in its input and the Enter did not take: press it again, do not type another.
   const input = deps.input(s.id)?.trim() ?? "";
   if (input.startsWith(NUDGE) && !input.startsWith(HELD) && input.endsWith("]")) {

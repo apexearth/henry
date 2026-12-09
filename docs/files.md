@@ -213,7 +213,13 @@ because a half-typed pattern reading as "no matches" is a lie.
 
 **Pinned roots are config, not view state.** `files.roots` in `config.json` (settable through
 `POST /api/config`, `~` expanded on load) holds folders worth reading that no session has
-touched; "+ folder" adds one, a hover `×` removes it. A pinned folder that holds no repo is
+touched; "+ folder" adds one, a hover `×` removes it. "+ folder" is a browser, not a blank
+box: it opens on the folder that holds the session's first root (a root's right-click "add a
+folder next to" opens on that root's), lists the folders there (`GET /api/fs/list`), and
+narrows as you type, names that start with it before names that contain it, dot folders only
+after a dot. A click or Tab goes into a folder, `..` goes up, Enter or a row's "+ pin" pins,
+and one already in the pane says "shown". Looking at a peer's session it opens on this
+machine's home, since pinned folders are this machine's. A pinned folder that holds no repo is
 walked by `GET /api/fs/tree?path=` instead — one bounded breadth-first pass skipping `.git`,
 `node_modules`, `target`, `dist` and their kin, capped at 20 000 entries, cached 10 s, saying
 so when it truncates. It does not read `.gitignore` (there is no repo to read it from), while

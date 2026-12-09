@@ -120,7 +120,11 @@ export async function send(args: Record<string, unknown>, ctx: CallContext): Pro
   if (typeof r === "string") throw new Error(r);
   const who = `${tag(r.s)}${r.on ? ` on ${r.on}` : ""}`;
   const after = "Its answer, if it has one, comes to you as mail; henry_mail shows whether this was read.";
-  if (!r.on) return `in the mailbox of ${who}, which ${PLACED[mail.toLocal(me, r.s, body)]}. ${after}`;
+  if (!r.on) {
+    const placed = mail.toLocal(me, r.s, body);
+    const how = placed === "waking" && r.s.asleepSince ? "is asleep, so Henry is waking it to hand this over" : PLACED[placed];
+    return `in the mailbox of ${who}, which ${how}. ${after}`;
+  }
 
   const out = await mail.toPeer(me, r.s, body);
   if (out.state === "failed") throw new Error(`${r.on}: ${out.why}`);

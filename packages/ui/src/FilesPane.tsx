@@ -14,6 +14,8 @@ import { restoreFocus, showTool } from "./dock";
 import { openPeek } from "./FileView";
 import { ContextMenu } from "./ContextMenu";
 import { FilesRoot } from "./FilesRoot";
+import { FolderAdder } from "./FolderAdder";
+import { besideOf } from "./folders";
 import { forgetIndex, listDir, reloadSessionFiles, rootIndex, useSessionFiles, type RootIndex } from "./files";
 import { globFilter, matches, tokenize } from "./match";
 import { FILE_MANAGER, baseName, joinPath, onLoopback, revealFolder } from "./platform";
@@ -198,8 +200,8 @@ export function FilesPane() {
   const [lazy, setLazy] = useState<Record<string, Record<string, DirListing>>>({});
   const [changes, setChanges] = useState<Record<string, ChangedFile[]>>({});
   const [sel, setSel] = useState<string | undefined>();
-  const [adding, setAdding] = useState(false);
-  const [newRoot, setNewRoot] = useState("");
+  /** "+ folder" is open, looking in this folder. */
+  const [adding, setAdding] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | undefined>();
   const [wide, setWide] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -685,10 +687,18 @@ export function FilesPane() {
   const pin = async (raw: string) => {
     const path = raw.trim();
     if (!path) return;
-    if (!(await writeRoots([...(getState().config?.files?.roots ?? []), path]))) return setPinError("could not add that folder");
-    setAdding(false);
-    setNewRoot("");
+    const have = getState().config?.files?.roots ?? [];
+    if (!have.includes(path) && !(await writeRoots([...have, path]))) return setPinError("could not add that folder");
+    setAdding(null);
     setPinError(undefined);
+  };
+
+  /** Open "+ folder" beside a root: the one named, or the session's first. A peer's paths are
+   * another machine's, and pinned folders are this one's, so there it opens on home. */
+  const addBeside = (root?: Root) => {
+    const from = root ?? rootsRef.current[0];
+    setPinError(undefined);
+    setAdding((!peer && from && besideOf(from.path)) || "~/");
   };
 
   const unpin = (path: string) => void writeRoots((getState().config?.files?.roots ?? []).filter((p) => p !== path));
@@ -842,8 +852,8 @@ export function FilesPane() {
             title={wide ? "back to this session's repos" : "search every checkout under the repos root, not just this session's"}>
             {wide ? "narrow" : "widen"}
           </button>
-        ) : !adding ? (
-          <button className="rail-toggle" onClick={() => setAdding(true)} title="pin a folder so it shows here in every session">+ folder</button>
+        ) : adding === null ? (
+          <button className="rail-toggle" onClick={() => addBeside()} title="pin a folder so it shows here in every session: browse from beside the ones shown">+ folder</button>
         ) : null}
       </div>
       {menu && menuTarget && menuSpot && (
@@ -876,6 +886,12 @@ export function FilesPane() {
                   {menuTarget.kind === "file" ? "show" : "open"} <b>{menuName}</b> in {FILE_MANAGER}
                 </button>
               )}
+              {menuTarget.kind === "root" && (
+                <>
+                  <div className="menu-sep" />
+                  <button onClick={() => { addBeside(menuTarget.root); setMenu(null); }}>add a folder next to <b>{menuName}</b>…</button>
+                </>
+              )}
               {menuTarget.kind === "root" && !menuTarget.root.pinned && !menuTarget.root.here && !menuTarget.root.earlier && activeId && (
                 <>
                   <div className="menu-sep" />
@@ -886,19 +902,13 @@ export function FilesPane() {
           )}
         </ContextMenu>
       )}
-      {adding && (
-        <div className="files-add">
-          <input autoFocus className="picker-input" value={newRoot} spellCheck={false} placeholder="~/notes or /path/to/folder"
-            onChange={(e) => setNewRoot(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void pin(newRoot);
-              else if (e.key === "Escape") {
-                setAdding(false);
-                setPinError(undefined);
-              }
-            }} />
-          {pinError && <div className="files-err">{pinError}</div>}
-        </div>
+      {adding !== null && (
+        // Keyed by where it opened, so "next to" another root starts over there.
+        <FolderAdder key={adding} start={adding} shown={roots.map((r) => r.path)} error={pinError} onPin={(p) => void pin(p)}
+          onClose={() => {
+            setAdding(null);
+            setPinError(undefined);
+          }} />
       )}
     </div>
   );

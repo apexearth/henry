@@ -565,6 +565,12 @@ html.light .peek-body .hljs-deletion { color: #82071e; }
 .files-foot > span { overflow: hidden; text-overflow: ellipsis; }
 .files-add { flex: none; padding: 4px 6px 6px; border-top: 1px solid var(--border); }
 .files-add .picker-input { width: 100%; margin: 0; font-size: 11px; padding: 3px 6px; }
+.files-add-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; font-size: 10px; color: var(--fg-faint); }
+.files-add-list { max-height: 240px; margin-top: 4px; overflow-y: auto; }
+.files-add-list .files-row { padding-left: 4px; }
+.files-add-pin { margin-left: auto; flex: none; visibility: hidden; }
+.files-add-list .files-row:hover .files-add-pin, .files-add-list .files-row.sel .files-add-pin { visibility: visible; }
+.files-add-none { cursor: default; color: var(--fg-faint); font-size: 11px; }
 .files-err { color: var(--alarm); font-size: 11px; }
 
 /* A repo root row is its card: branch, ↑↓, commits since baseline, PRs, then diff / tree / remote as icons. */

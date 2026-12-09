@@ -84,7 +84,9 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   since something has to start a turn: one line, `[mail from "<title>" [<id>]]`, in the same
   queue as a coordinator's prompts, and the prompt hook that line fires carries the mail. If the
   Enter did not take, it is pressed again rather than the line typed twice. A recipient that is
-  asleep is woken for it (sessions.md).
+  asleep is woken for it (sessions.md): queuing the line asks for it back, the sender is told
+  it is being woken, and while it is still asleep with mail waiting it is asked back again
+  every minute, so a wake lost to a daemon restart or a failed start is not the end of it.
 - **Past 20 given to one session in an hour, its mail waits for a prompt of the user's**, and the
   session's input gets one unsent line saying so, so two sessions cannot drive each other all
   night.
