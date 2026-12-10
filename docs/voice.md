@@ -15,6 +15,13 @@ strip, records and plays.
   audio context are closed at once, not kept warm as after a hold, because an open capture
   keeps the system in call audio. Turning it off by hand (the button or the key) gives the
   keyboard to the session in view, so Enter sends; the ten-minute timeout moves nothing.
+  Enter does not have to wait for any of that: pressed while words are still being heard,
+  transcribed or tidied, it stops dictation and follows the words into the prompt (after a
+  hold too, while its clip is being transcribed), and in talk mode it sends the turn without
+  waiting for the pause. The strip takes the key before the terminal does, so it cannot land
+  ahead of the words. It takes it only in the session the words are for: with nothing of
+  yours in hand for the session in view, in one of Henry's own fields, or when that session is
+  asking a question of its own, it is an ordinary Enter.
 - **What you say waits in the window until it is whole.** Continuous dictation and talk mode
   type nothing into a session while you speak: the words collect in the overlay, where they
   can be thrown away ("discard") and where nothing has to be deleted from a prompt to change
@@ -174,7 +181,8 @@ strip, records and plays.
 - **Henry may type into a session; only you may send, except in talk mode.** Dictation (hold
   right ⌥) and a relayed message ("tell the indexer session to stop the backfill", which the
   model answers with a `TELL:` directive) both put text in a session's prompt and stop there.
-  Nothing is submitted: the Enter is yours. Talk mode is the one place Henry presses it, and
+  Nothing is submitted: the Enter is yours, though you may press it early and have it held
+  until the words are in. Talk mode is the one place Henry presses it, and
   the reasoning is the coordinator's: the words are yours, the session is the one you turned
   the mode on for, and only the keystroke is saved. It is refused for a shell (Enter there runs
   whatever whisper heard), for a session with no Claude in it, and while the session shows a

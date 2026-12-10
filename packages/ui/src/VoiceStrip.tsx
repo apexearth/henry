@@ -88,6 +88,13 @@ interface Draft {
   to: string;
   text: string;
   going?: string;
+  /** Enter was pressed for it: it is sent once typed. */
+  send?: boolean;
+}
+/** Words headed for a session's prompt, and whether Enter was pressed for them meanwhile. */
+interface Handoff {
+  target: string | null | undefined;
+  enter: boolean;
 }
 /** After a send that was refused, how long before the same words are tried again. */
 const RESEND_MS = 5_000;
@@ -106,6 +113,8 @@ interface Talk {
   sending: boolean;
   /** No send before this: the last one was refused. */
   holdUntil: number;
+  /** Enter was pressed: the turn goes as soon as its last clip is words, with no wait for a pause. */
+  sendNow: boolean;
   queue: TalkSay[];
   draining: boolean;
   /** A reply is coming out of the speakers. */
@@ -182,6 +191,19 @@ export function VoiceStrip() {
   const [talking, setTalking] = useState<{ sessionId: string; title: string } | null>(null);
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** Words on their way into a session after a stop or a hold, each with its own Enter: one
+   * pressed for the second of two must not send the first. */
+  const handoffs = useRef<Handoff[]>([]);
+  const hand = (target: string | null | undefined, enter = false) => {
+    const h: Handoff = { target, enter };
+    handoffs.current.push(h);
+    return h;
+  };
+  const drop = (h: Handoff) => void (handoffs.current = handoffs.current.filter((x) => x !== h));
+  /** An Enter the strip took is still down: its repeats are taken with it. */
+  const enterDown = useRef(false);
+  /** The Enter, a beat behind the text, so the prompt has taken the words before it is sent. */
+  const pressEnter = (sessionId: string) => setTimeout(() => send({ type: "pty:input", sessionId, data: "\r" }), 150);
   const titleOf = (sessionId: string | null | undefined) => getState().sessions.find((s) => s.id === sessionId)?.title ?? "the session in view";
   /** The overlay, from what is held: gone when there is nothing heard and nothing on its way. */
   const showDraft = (said: Said, to: string, going?: string) => setDraft(said.text || going ? { to, text: said.text + said.held, going } : null);
@@ -538,7 +560,7 @@ export function VoiceStrip() {
       for (const t of mic.getTracks()) t.enabled = true;
       const src = ctx.createMediaStreamSource(mic);
       const said: Said = { text: "", held: "" };
-      const talk: Talk | undefined = withSession && { ...withSession, voiceAt: Date.now(), sending: false, holdUntil: 0, queue: [], draining: false, speaking: false, playing: null, turn: null, cut: new Set(), deafUntil: 0, loudMs: 0, kept: [], tick: null };
+      const talk: Talk | undefined = withSession && { ...withSession, voiceAt: Date.now(), sending: false, holdUntil: 0, sendNow: false, queue: [], draining: false, speaking: false, playing: null, turn: null, cut: new Set(), deafUntil: 0, loudMs: 0, kept: [], tick: null };
       const seg = new Segmenter(ctx.sampleRate, (clip) => queueClip(clip, ctx.sampleRate, said, talk));
       const node = await tapNode(ctx, (block) => {
         if (live.current) live.current.blockAt = Date.now();
@@ -565,8 +587,9 @@ export function VoiceStrip() {
           if (live.current?.talk !== talk) return;
           const s = getState().sessions.find((x) => x.id === talk.sessionId);
           if (s?.status !== "running") return stopStream(`${talk.title} has ended, and talk mode with it`);
-          if (talk.sending || talk.speaking || pendingRef.current || !said.text.trim() || Date.now() < talk.holdUntil) return;
-          if (Date.now() - talk.voiceAt >= TURN_PAUSE_MS) void sendTurn(talk, said);
+          if (talk.sending || talk.speaking || pendingRef.current || Date.now() < talk.holdUntil) return;
+          if (!said.text.trim()) return void (talk.sendNow = false);
+          if (talk.sendNow || Date.now() - talk.voiceAt >= TURN_PAUSE_MS) void sendTurn(talk, said);
         }, 200);
         setTalking(withSession!);
       }
@@ -632,6 +655,7 @@ export function VoiceStrip() {
    * whatever you say next, and is tried again. */
   async function sendTurn(talk: Talk, said: Said) {
     talk.sending = true;
+    talk.sendNow = false;
     const text = said.text + said.held;
     said.text = "";
     said.held = "";
@@ -655,23 +679,32 @@ export function VoiceStrip() {
     talk.sending = false;
     if (live.current?.talk === talk) showDraft(said, talk.title);
     // Talk ended while this was on its way: what is left goes where stopping puts words.
-    else void commit(said, talk.sessionId, false);
+    else {
+      const h = hand(talk.sessionId);
+      void commit(said, talk.sessionId, false, h).finally(() => drop(h));
+    }
   }
 
   /**
    * What was heard and never sent, when listening stops: read once as a whole, then typed into
-   * the session, unsent. The Enter is yours.
+   * the session, unsent. The Enter is yours, and one pressed while this was still on its way
+   * follows the words in.
    */
-  async function commit(said: Said, target: string | null | undefined, focus: boolean) {
+  async function commit(said: Said, target: string | null | undefined, focus: boolean, h: Handoff) {
     const raw = said.text + said.held;
     said.text = "";
     said.held = "";
-    if (!raw.trim()) return setDraft(null);
+    if (!raw.trim()) {
+      setDraft(null);
+      // Nothing was heard after all: the Enter is still an Enter.
+      if (h.enter && target) send({ type: "pty:input", sessionId: target, data: "\r" });
+      return;
+    }
     if (!target) {
       setDraft(null);
       return setError(`no session in view to type into. You said: ${raw}`);
     }
-    setDraft({ to: titleOf(target), text: "", going: raw });
+    setDraft({ to: titleOf(target), text: "", going: raw, send: h.enter });
     let text = raw;
     try {
       const res = await fetch("/api/voice/tidy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: target, text: raw }) });
@@ -680,7 +713,8 @@ export function VoiceStrip() {
       // as it was heard
     }
     if (unmounted.current) return;
-    send({ type: "pty:input", sessionId: target, data: `${text} ` });
+    send({ type: "pty:input", sessionId: target, data: h.enter ? text : `${text} ` });
+    if (h.enter) pressEnter(target);
     setDraft(null);
     if (focus) requestAnimationFrame(() => focusTerminal(target));
   }
@@ -690,6 +724,40 @@ export function VoiceStrip() {
     const said = live.current?.said;
     if (said) said.text = said.held = "";
     setDraft(null);
+  }
+
+  /**
+   * Enter while words are still being heard, transcribed or tidied means "send this when it is
+   * ready": dictation stops and the Enter follows the words in, and talk mode sends the turn
+   * without waiting for a pause. True when the key was taken. It is taken only in the session the
+   * words are for: with nothing of yours in hand for the session in view it is an ordinary
+   * Enter, in a field of Henry's own it is that field's, and a session asking a question of its
+   * own gets it as the answer.
+   */
+  function enterSends(at: EventTarget | null): boolean {
+    const el = at instanceof Element ? at : null;
+    if (el?.closest("input, textarea, select, [contenteditable]") && !el.closest(".xterm")) return false;
+    const active = getState().activeSessionId;
+    if (!active || getState().sessions.find((s) => s.id === active)?.activity === "needsInput") return false;
+    const run = live.current;
+    if (run && (run.said.text || pendingRef.current || run.seg.holds)) {
+      if (!run.talk) {
+        stopStream(undefined, true);
+        return true;
+      }
+      // A refused send is waiting out its retry: this Enter is for whatever refused it.
+      if (run.talk.sessionId === active && Date.now() >= run.talk.holdUntil) {
+        hush(run.talk);
+        run.seg.flush();
+        run.talk.sendNow = true;
+        return true;
+      }
+    }
+    const h = [...handoffs.current].reverse().find((x) => x.target === active);
+    if (!h) return false;
+    h.enter = true;
+    setDraft((d) => d && { ...d, send: true });
+    return true;
   }
 
   /** Stop the reply being read out, and whatever of it has yet to arrive. The ear opens at once,
@@ -785,7 +853,7 @@ export function VoiceStrip() {
    * heard and not sent is tidied and typed into the session: the one talk mode is with, or the
    * one in view. Stopping by hand hands that session the keyboard, so Enter sends what was said;
    * the idle timeout (`note`) moves nothing, since you may be anywhere by then. */
-  function stopStream(note?: string) {
+  function stopStream(note?: string, enter = false) {
     const run = live.current;
     live.current = null;
     if (!run) return;
@@ -794,7 +862,8 @@ export function VoiceStrip() {
     run.seg.flush();
     const target = run.talk ? run.talk.sessionId : getState().activeSessionId;
     // After the last clip lands. A turn on its way to the session carries its own words.
-    chain.current = chain.current.then(() => (run.talk?.sending ? undefined : commit(run.said, target, !note)));
+    const h = hand(target, enter);
+    chain.current = chain.current.then(() => (run.talk?.sending ? undefined : commit(run.said, target, !note, h))).finally(() => drop(h));
     run.node.port.onmessage = null;
     run.src.disconnect();
     run.node.disconnect();
@@ -841,9 +910,10 @@ export function VoiceStrip() {
 
   async function deliver(blob: Blob, m: Mode, target: string | null) {
     setPhase("thinking");
+    const h = m === "dictate" ? hand(target) : null;
     try {
       const wav = await toWav16k(await blob.arrayBuffer(), context());
-      if (m === "dictate") return await dictate(wav, target);
+      if (h) return await dictate(wav, target, h);
 
       const question = await hear(wav, target ?? undefined);
       if (!question) return fail("nothing heard");
@@ -864,6 +934,8 @@ export function VoiceStrip() {
       else setPhase("idle");
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (h) drop(h);
     }
   }
 
@@ -872,7 +944,7 @@ export function VoiceStrip() {
    * reviewing a line and having it land in an agent's prompt is the difference between a typo
    * and a wrong instruction already being acted on. Press Enter yourself.
    */
-  async function dictate(wav: ArrayBuffer, sessionId: string | null) {
+  async function dictate(wav: ArrayBuffer, sessionId: string | null, h: Handoff) {
     // Captured when the hold ended, not now: whisper takes about a second, and switching tabs
     // while it runs would otherwise land the words in the session you moved to.
     if (!sessionId) return fail("no active session to type into");
@@ -883,10 +955,15 @@ export function VoiceStrip() {
       keep(wav, sessionId);
       throw e;
     }
-    if (!text) return fail("nothing heard");
+    if (!text) {
+      // The Enter pressed for it is still an Enter.
+      if (h.enter) send({ type: "pty:input", sessionId, data: "\r" });
+      return fail("nothing heard");
+    }
     // Trailing space: two holds in a row are one sentence continuing, and without it the second
     // one arrives welded to the first ("...three.Wow, it's").
-    typeInto(sessionId, text + " ");
+    typeInto(sessionId, h.enter ? text : text + " ");
+    if (h.enter) pressEnter(sessionId);
     setPhase("idle");
   }
 
@@ -1001,6 +1078,13 @@ export function VoiceStrip() {
   // different keydown, with its default untouched.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      // Before the terminal sees it, or the Enter would arrive ahead of the words it is for. A
+      // held key's repeats are swallowed with it.
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && (e.repeat ? enterDown.current : (enterDown.current = enterSends(e.target)))) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.repeat) return;
       // ctrlKey rules out AltGr, which Windows synthesizes as ControlLeft+AltRight — otherwise
       // every accented character on an EU layout opens the microphone.
@@ -1030,6 +1114,7 @@ export function VoiceStrip() {
       if (!MODIFIERS.has(e.code)) cancel();
     };
     const up = (e: KeyboardEvent) => {
+      if (e.key === "Enter") enterDown.current = false;
       if (e.code === "AltRight" && swallowUp.current) {
         swallowUp.current = false;
         if (!isMac) e.preventDefault();
@@ -1102,7 +1187,7 @@ export function VoiceStrip() {
             className="sb-item"
             onClick={() => (phase === "streaming" ? stopStream() : void startStream())}
             disabled={!ready?.ready || !!talking || (phase !== "idle" && phase !== "streaming")}
-            title={phase === "streaming" ? "stop listening: what you said is tidied and typed into the session in view, unsent" : `keep listening (or tap ${DICTATE_KEY}): what you say collects over the strip, and is tidied and typed into the session in view when you stop`}
+            title={phase === "streaming" ? "stop listening: what you said is tidied and typed into the session in view, unsent. Enter stops and sends it" : `keep listening (or tap ${DICTATE_KEY}): what you say collects over the strip, and is tidied and typed into the session in view when you stop`}
             style={{ color: hot && !talking ? "var(--warn)" : undefined }}
           >
             {phase === "streaming" && !talking ? "stop" : "dictate"}
@@ -1161,7 +1246,7 @@ export function VoiceStrip() {
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "var(--fg-dim)" }}>
-              <span>{draft.going ? `tidying, then to ${draft.to}…` : `heard, for ${draft.to}`}</span>
+              <span>{draft.going ? (draft.send || talking ? `tidying, then sent to ${draft.to}…` : `tidying, then to ${draft.to}… Enter sends it`) : `heard, for ${draft.to} · Enter sends it`}</span>
               {draft.text && (
                 <button onClick={discardDraft} title="throw away what has been heard and not sent" style={{ background: "none", border: "none", color: "var(--fg-dim)", cursor: "pointer", padding: 0, fontSize: 11 }}>
                   discard

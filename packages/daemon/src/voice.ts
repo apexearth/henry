@@ -678,6 +678,8 @@ function lastReply(sessionId: string): string {
  * what you said and must never lose it.
  */
 export async function tidy(text: string, sessionId?: string): Promise<string> {
+  // Longer than the pass will read: all of it as it was heard, not the part that fits.
+  if (text.length > TIDY_MAX_CHARS) return relaySafe(text, text.length);
   const raw = relaySafe(text, TIDY_MAX_CHARS);
   if (wordsOf(raw).length < TIDY_MIN_WORDS) return raw;
   const names = (await vocabulary(sessionId)).slice(0, TIDY_NAMES).map((t) => t.term);

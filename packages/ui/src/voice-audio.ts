@@ -83,6 +83,11 @@ export class Segmenter {
     }
   }
 
+  /** Whether a clip with words in it is still being collected. */
+  get holds(): boolean {
+    return this.voicedMs >= MIN_VOICED_MS;
+  }
+
   /** What is left when listening stops, if it holds any words. */
   flush(): void {
     if (this.voicedMs >= MIN_VOICED_MS) this.cut();
