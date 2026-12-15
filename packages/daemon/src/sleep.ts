@@ -20,7 +20,7 @@ import { programName } from "./platform";
 import { screens } from "./screen";
 import { sessions } from "./sessions";
 import * as topics from "./topics";
-import { stopTailing, transcriptPathOf } from "./transcript";
+import { readThrough, stopTailing, transcriptPathOf } from "./transcript";
 
 export const DEFAULT_SLEEP_AFTER_MIN = 60;
 /** A value that is not a number is read as the default, never as a reason to check nonstop. */
@@ -47,6 +47,8 @@ export interface Candidate {
   queued: number;
   /** Something is typed in its input and not sent: keys since the turn ended, or words on screen. */
   draft: boolean;
+  /** Its transcript is not read to the end yet, so work it left running may not be known. */
+  unread: boolean;
 }
 
 /** Whether a session should be put to sleep now. */
@@ -59,7 +61,7 @@ export function sleepy(c: Candidate, afterMs: number, now: number): boolean {
   if (s.activity !== "waiting" && s.activity !== "idle") return false;
   const f = c.facts;
   if (f.turnEndedAt === undefined || f.compacting || f.openTasks > 0 || f.scheduled) return false;
-  if (c.asking || c.queued > 0 || c.draft) return false;
+  if (c.asking || c.queued > 0 || c.draft || c.unread) return false;
   // Quiet since the turn ended, you last typed into it, and a window last had it in view.
   const quiet = Math.max(f.turnEndedAt, s.lastInputAt ?? 0, s.lastSeenAt ?? 0);
   return now - quiet >= afterMs;
@@ -72,7 +74,7 @@ export function tick(now = Date.now()): void {
   for (const s of sessions.list()) {
     const facts = activity.sleepFacts(s.id, now);
     const draft = (facts.turnEndedAt !== undefined && engagement.typedSince(s.id, facts.turnEndedAt + 1)) || !!screens.inputText(s.id);
-    if (!sleepy({ session: s, facts, asking: asking.has(s.id), queued: topics.queuedFor(s.id), draft }, after, now)) continue;
+    if (!sleepy({ session: s, facts, asking: asking.has(s.id), queued: topics.queuedFor(s.id), draft, unread: !readThrough(s.id) }, after, now)) continue;
     if (sessions.sleep(s.id)) console.log(`[sleep] ${s.title} (${s.id.slice(0, 8)}) put to sleep, its turn over for ${Math.round((now - facts.turnEndedAt!) / 60_000)} min`);
   }
 }

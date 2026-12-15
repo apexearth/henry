@@ -183,7 +183,7 @@ const woke = new Map<string, number>();
 
 // What sleep.ts must know before it ends a Claude process, kept beside the turn because the same
 // hooks say it. A restart rebuilds them like the rest: restore() replays the hooks, and the tailer
-// reads each transcript from its start.
+// reads each running session's transcript from its start (transcript.resume).
 /** When the main thread's turn last ended (Stop, or Claude starting up at the prompt). */
 const turnEnded = new Map<string, number>();
 /** A compaction began and has not finished (Claude Code compacts an idle session on its own). */
@@ -208,7 +208,12 @@ function track(sessionId: string, hookEvent: string, payload: Payload, ts: numbe
     turnEnded.set(sessionId, ts);
     compacting.delete(sessionId);
   } else if (hookEvent === "UserPromptSubmit") compacting.delete(sessionId);
-  else if (hookEvent === "PreToolUse" && SELF_WAKING.has(payload.tool_name ?? "")) scheduled.set(sessionId, ts);
+  else if (hookEvent === "PreToolUse") toolCalled(sessionId, payload.tool_name ?? "", ts);
+}
+
+/** A tool was called, by its hook or its transcript line. */
+export function toolCalled(sessionId: string, tool: string, ts: number): void {
+  if (SELF_WAKING.has(tool) && ts > (scheduled.get(sessionId) ?? -Infinity)) scheduled.set(sessionId, ts);
 }
 
 /** A compaction this old with no end seen is not running any more. */

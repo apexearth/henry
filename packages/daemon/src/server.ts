@@ -514,6 +514,8 @@ export async function startServer(): Promise<void> {
   await sessions.start();
   // Re-derives each running session's activity from its last hook, then ages it on a tick.
   activity.start();
+  // Work a session left running is only in its transcript, and it sends no hook while it waits.
+  transcript.resume();
   // After it: the replay walks each session through its old transitions, and none of those
   // are news.
   notify.setBroadcast((m) => {

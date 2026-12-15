@@ -26,8 +26,9 @@ What Claude is doing in a session, and whether you have been showing up to it.
   flight from the thread (main or subagent) that made the latest call. A denied call, mine or
   the auto-mode classifier's, fires no hook: the transcript tailer prunes it from its
   `tool_result`, and a thread's next `PreToolUse` releases what it was blocked on. It is not
-  persisted: a restarted daemon replays each running session's last hook events in order,
-  because a session waiting for me sends nothing until I type. The rail says it on Clawd: orange pulsing =
+  persisted: a restarted daemon replays each running session's last hook events in order
+  and reads its transcript from the start, because a session waiting for me sends nothing
+  until I type. The rail says it on Clawd: orange pulsing =
   working, steady orange = background, amber = wants an answer, green = my move, dim = idle and its row has begun to fade
   (an idle session I was with this past hour is still green). The time beside it is
   time-in-state while working and time since I last typed otherwise (see the engagement bullet).

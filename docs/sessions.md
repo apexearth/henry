@@ -109,6 +109,9 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   background work it started (however old; a dev server dies with the process), a loop, cron or
   monitor it scheduled, an open ask, something queued for it, keys typed since the turn ended or
   words in its input, or a window that had it in view or a key typed into it within the hour.
+  Nor before its transcript has been read to the end: the work it left running is written only
+  there, so a restarted daemon tails every running session's transcript at boot instead of
+  waiting for a hook that a session parked on a long test does not send.
   Terminals never sleep. The hour is Claude Code's own: it compacts a large idle conversation by
   itself shortly before the prompt cache lapses, so a wake resumes the compacted conversation and
   pays for a cache that was going cold anyway.

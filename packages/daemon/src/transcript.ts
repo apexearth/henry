@@ -70,6 +70,8 @@ interface Tail {
   seen: Set<string>;
   inSidechain: boolean;
   reading: boolean;
+  /** The file has been read to its end at least once, or is not written yet. */
+  current: boolean;
 }
 
 interface Totals {
@@ -117,6 +119,7 @@ export function startTailing(session: Session, transcriptPath?: string): void {
     seen: new Set(),
     inSidechain: false,
     reading: false,
+    current: false,
   };
   tails.set(session.id, tail);
   console.log(`[transcript] tailing ${path} for ${session.id.slice(0, 8)}`);
@@ -141,6 +144,35 @@ export function catchUp(sessionId: string): void {
 
 export function isTailing(sessionId: string): boolean {
   return tails.has(sessionId);
+}
+
+/** Whether what its transcript says about work left running is known (sleep.ts waits for it). */
+export function readThrough(sessionId: string): boolean {
+  return tails.get(sessionId)?.current === true;
+}
+
+/**
+ * At boot: a session parked on a long test sends no hook until the test ends, so waiting for one
+ * to start its tail would leave that test unknown, and the session looking safe to put to sleep.
+ * The path is the one its last hook gave, as it would be for a tail a hook started.
+ */
+export function resume(): void {
+  for (const s of sessions.list()) {
+    if (s.peer || s.status !== "running" || s.asleepSince || !s.claudeSessionId) continue;
+    let path: string | undefined;
+    for (const e of db.listEvents({ sessionId: s.id, limit: 50 })) {
+      const p = (e.payload as { transcript_path?: unknown } | undefined)?.transcript_path;
+      if (typeof p === "string" && p) {
+        path = p;
+        break;
+      }
+    }
+    try {
+      startTailing(s, path);
+    } catch (e) {
+      console.error(`[transcript] could not tail ${s.id.slice(0, 8)}: ${(e as Error).message}`);
+    }
+  }
 }
 
 export function stats(): Record<string, number> {
@@ -288,6 +320,7 @@ function tick(tail: Tail): void {
     try {
       size = statSync(tail.path).size;
     } catch {
+      tail.current = true;
       return; // not written yet
     }
     ensureWatcher(tail);
@@ -299,7 +332,10 @@ function tick(tail: Tail): void {
       tail.context = undefined;
       tail.seen.clear();
     }
-    if (size === tail.offset) return;
+    if (size === tail.offset) {
+      tail.current = true;
+      return;
+    }
     const fd = openSync(tail.path, "r");
     let changed = false;
     try {
@@ -318,6 +354,7 @@ function tick(tail: Tail): void {
     } finally {
       closeSync(fd);
     }
+    if (!more) tail.current = true;
     if (changed) writeUsage(tail.sessionId);
   } catch (e) {
     console.error(`[transcript] ${basename(tail.path)}: ${(e as Error).message}`);
@@ -389,9 +426,11 @@ function handleLine(tail: Tail, raw: string): boolean {
     return true;
   }
   if (line.type !== "assistant") return false;
-  if (said && line.isSidechain !== true && Array.isArray(line.message?.content)) {
-    for (const block of line.message.content as { type?: unknown; text?: unknown }[]) {
-      if (block?.type === "text" && typeof block.text === "string") said(tail.sessionId, block.text, lineTime(line));
+  if (line.isSidechain !== true && Array.isArray(line.message?.content)) {
+    for (const block of line.message.content as { type?: unknown; text?: unknown; name?: unknown }[]) {
+      if (block?.type === "text" && typeof block.text === "string") said?.(tail.sessionId, block.text, lineTime(line));
+      // Also said by its PreToolUse, which a restart replays only if it is among the last few hooks.
+      if (block?.type === "tool_use" && typeof block.name === "string") activity.toolCalled(tail.sessionId, block.name, lineTime(line));
     }
   }
   const usage = line.message?.usage;

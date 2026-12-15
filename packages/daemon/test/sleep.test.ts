@@ -36,7 +36,7 @@ function candidate(over: Partial<Session> = {}, facts: Partial<import("../src/ac
     activity: "idle",
     ...over,
   };
-  return { session, facts: { turnEndedAt: NOW - 61 * MIN, compacting: false, openTasks: 0, scheduled: false, ...facts }, asking: false, queued: 0, draft: false, ...rest };
+  return { session, facts: { turnEndedAt: NOW - 61 * MIN, compacting: false, openTasks: 0, scheduled: false, ...facts }, asking: false, queued: 0, draft: false, unread: false, ...rest };
 }
 
 describe("sleepy", () => {
@@ -61,6 +61,8 @@ describe("sleepy", () => {
     expect(sleep.sleepy(candidate({}, {}, { asking: true }), HOUR, NOW)).toBe(false);
     expect(sleep.sleepy(candidate({}, {}, { queued: 1 }), HOUR, NOW)).toBe(false);
     expect(sleep.sleepy(candidate({}, {}, { draft: true }), HOUR, NOW)).toBe(false);
+    // After a restart, until its transcript has said what it left running.
+    expect(sleep.sleepy(candidate({}, {}, { unread: true }), HOUR, NOW)).toBe(false);
   });
 
   test("only Henry's own Claude sessions, here, awake, and only when sleeping is on", () => {
@@ -125,6 +127,34 @@ describe("sleepFacts", () => {
     activity.note(id, "SessionStart", { source: "clear" }, NOW + 1500);
     expect(activity.sleepFacts(id, NOW + 2000, NOW).scheduled).toBe(true);
     expect(activity.sleepFacts(id, NOW + 3000, NOW + 2000).scheduled).toBe(false);
+  });
+});
+
+describe("after a daemon restart", () => {
+  test("a session that sends no hook still has its transcript read, and what it left running known", async () => {
+    const transcript = await import("../src/transcript");
+    const db = await import("../src/db");
+    const id = `boot-${crypto.randomUUID()}`;
+    const path = join(unitHome, `${id}.jsonl`);
+    const at = new Date(NOW + 1000).toISOString();
+    writeFileSync(
+      path,
+      [
+        { type: "assistant", timestamp: at, message: { content: [{ type: "tool_use", id: "m1", name: "Monitor", input: {} }] } },
+        { type: "user", timestamp: at, toolUseResult: { backgroundTaskId: "b1" }, message: { content: [{ type: "tool_result", tool_use_id: "t1" }] } },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join("\n") + "\n",
+    );
+    sessions.registerExternal({ id, claudeSessionId: id, cwd: "/x", title: "x", createdAt: NOW, status: "running", command: "external" });
+    db.insertEvent({ id: crypto.randomUUID(), sessionId: id, ts: NOW, kind: "hook", hookEvent: "Stop", cwd: "/x", payload: { transcript_path: path }, severity: "info", summary: "" });
+    expect(transcript.readThrough(id)).toBe(false);
+    transcript.resume();
+    expect(transcript.readThrough(id)).toBe(true);
+    const facts = activity.sleepFacts(id, NOW + HOUR, NOW);
+    expect(facts.openTasks).toBe(1);
+    expect(facts.scheduled).toBe(true);
+    transcript.stopTailing(id);
   });
 });
 
