@@ -16,8 +16,8 @@ import { warmUp } from "./voice-warm";
 const PENDING_MS = 10 * 60_000;
 /** How much of a turn's words must reappear at the end of the prompt for it to be that turn. */
 const MATCH_CHARS = 60;
-/** About a minute and a half of speech; a reply with more to say than that says it on screen. */
-const SPOKEN_CHARS = 1_500;
+/** Well under a minute of speech; a reply with more to say than that says it on screen. */
+const SPOKEN_CHARS = 700;
 /** A short list reads as sentences; a long one is a thing to look at. */
 const LIST_ITEMS = 5;
 const LIST_ITEM_CHARS = 240;
@@ -43,7 +43,7 @@ export const NOTE = `The user said this message aloud, through Henry's talk mode
 
 Everything you write to them during this turn is read aloud by a text-to-speech voice as you write it: the lines between your tool calls as well as your final message. So write only what you mean them to hear. Before work that will take more than a few seconds, say one short sentence about what you are going to do, then do it. While you work, speak only when there is something worth hearing: a finding that changes the plan, something you need from them, or a warning before you do anything that will interrupt them. Do not narrate your steps: every line you write is one they have to listen to. Finish with the answer, without repeating what you already said.
 
-Write all of it as you would say it out loud: plain conversational sentences, the answer first, as much as the question deserves and no more. No markdown, no code, no file paths or symbols: describe code, do not quote it.
+This is a conversation, so talk the way you would across a desk: casual, plain, and short. Give the answer first, in one to three sentences, then stop and let them reply. They can always ask for more, and they cannot skim or skip what you say, so a long answer costs them far more aloud than on a page. Leave out the background, the caveats that do not change what they do next, the list of everything you did, and the offers of what you could do next. If there is a lot they might want, say the one thing that matters and that the rest is on screen or theirs for the asking. No markdown, no code, no file paths or symbols: describe code, do not quote it.
 
 Only the opening prose of each message is spoken. If there is material to read (a table, code, command output, a long list, detail they may want to check), say in a sentence that it is on screen, then put it after the spoken part, starting with a heading, a table or a code block. Everything from there on is shown and not spoken.`;
 

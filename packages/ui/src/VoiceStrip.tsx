@@ -20,6 +20,7 @@ import { showSession } from "./dock";
 import { focusTerminal } from "./Terminal";
 import { isMac } from "./platform";
 import { cssVar, onTheme } from "./theme";
+import { lifted, loudness, Nearness } from "./nearness";
 import { carriesOn, openMic, pcmToWav16k, Segmenter, splitStop, tapNode, toWav16k, transcribeWav, voiced, within } from "./voice-audio";
 import { createSession, getState, send, setTalkSession, subscribeTalk, useStore, whenSession } from "./ws";
 
@@ -47,14 +48,25 @@ const NO_AUDIO_MS = 3_000;
 /** In talk mode, this long without a word is the end of your turn: what you said is sent. Well
  * past the pause that cuts a clip, so a breath mid-thought types the words and waits for more. */
 const TURN_PAUSE_MS = 1_600;
-/** Talking over a reply stops it. The bar is higher than the one for a word, and has to hold
- * this long, because the microphone hears some of the reply itself. */
-const BARGE_RMS = 0.05;
+/** Talking over a reply stops it. The bar is higher than the one for a word (Nearness.barge), and
+ * has to hold this long, because the microphone hears some of the reply itself. */
 const BARGE_MS = 320;
 /** Audio kept while a reply plays, so the words that cut it off are not lost with it. */
 const BARGE_KEEP_MS = 600;
 /** After a reply ends the room is still ringing with it. */
 const ECHO_TAIL_MS = 250;
+/** Clips skipped as somebody else's are offered back for this long, the last few of them. */
+const SKIPPED_MS = 30_000;
+const SKIPPED_MAX = 5;
+/** Your usual loudness on each microphone, by its name: a headset and a laptop differ a lot. */
+const LEVELS_KEY = "henry.voice.levels";
+function levels(): Record<string, number[]> {
+  try {
+    return (JSON.parse(localStorage.getItem(LEVELS_KEY) ?? "{}") as Record<string, number[]>) ?? {};
+  } catch {
+    return {};
+  }
+}
 /** Longest each phase may last before the strip calls itself stuck and resets. Each is well past
  * what the phase's own timeouts allow: the watchdog is for a hang nobody anticipated. */
 const PHASE_LIMIT_MS: Partial<Record<Phase, number>> = {
@@ -95,6 +107,15 @@ interface Draft {
 interface Handoff {
   target: string | null | undefined;
   enter: boolean;
+}
+/** A clip taken for somebody further away, and what it would have joined. */
+interface Skipped {
+  clip: Float32Array;
+  rate: number;
+  loud: number;
+  said: Said;
+  talk?: Talk;
+  target: string | null;
 }
 /** After a send that was refused, how long before the same words are tried again. */
 const RESEND_MS = 5_000;
@@ -200,6 +221,39 @@ export function VoiceStrip() {
     return h;
   };
   const drop = (h: Handoff) => void (handoffs.current = handoffs.current.filter((x) => x !== h));
+  /** Talk mode as push to talk: the microphone is heard only while the dictation key is held.
+   * Kept across reloads, since it is a choice about the room you are in. */
+  const [ptt, setPttState] = useState(() => {
+    try {
+      return localStorage.getItem("henry.voice.ptt") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const pttRef = useRef(ptt);
+  /** The key is down in talk mode: you are being heard. */
+  const talkHeld = useRef(false);
+  const [holding, setHolding] = useState(false);
+  const setPtt = (on: boolean) => {
+    pttRef.current = on;
+    setPttState(on);
+    if (!on) releaseTalk();
+    try {
+      localStorage.setItem("henry.voice.ptt", on ? "1" : "0");
+    } catch {
+      // private mode
+    }
+  };
+  /** The key came up: what was said while it was down is the turn, and it goes now. */
+  function releaseTalk() {
+    if (!talkHeld.current) return;
+    talkHeld.current = false;
+    setHolding(false);
+    const run = live.current;
+    if (!run?.talk) return;
+    run.seg.flush();
+    run.talk.sendNow = true;
+  }
   /** An Enter the strip took is still down: its repeats are taken with it. */
   const enterDown = useRef(false);
   /** The Enter, a beat behind the text, so the prompt has taken the words before it is sent. */
@@ -217,6 +271,11 @@ export function VoiceStrip() {
    * machine costs a click on "retry" rather than saying it all again. Gone on reload. */
   const kept = useRef<{ wav: ArrayBuffer; target: string }[]>([]);
   const [keptCount, setKeptCount] = useState(0);
+  /** How loud you usually are on the microphone in use, which tells your clips from the room's. */
+  const near = useRef<{ mic: string; by: Nearness }>({ mic: "", by: new Nearness() });
+  const skipped = useRef<Skipped[]>([]);
+  const [skippedCount, setSkippedCount] = useState(0);
+  const skippedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmounted = useRef(false);
 
   useEffect(() => {
@@ -403,7 +462,7 @@ export function VoiceStrip() {
     }
     for (const t of existing?.getTracks() ?? []) t.stop();
     stream.current = null;
-    const fresh = await openMic();
+    const fresh = await openMic(false);
     stream.current = fresh;
     setWarm(true);
     return fresh;
@@ -441,6 +500,7 @@ export function VoiceStrip() {
         run.src.disconnect();
       }
       if (stopTimer.current) clearTimeout(stopTimer.current);
+      if (skippedTimer.current) clearTimeout(skippedTimer.current);
       const rec = recorder.current;
       recorder.current = null;
       if (rec && rec.state !== "inactive") rec.stop();
@@ -559,16 +619,27 @@ export function VoiceStrip() {
       const ctx = await liveContext();
       for (const t of mic.getTracks()) t.enabled = true;
       const src = ctx.createMediaStreamSource(mic);
+      const name = mic.getAudioTracks()[0]?.label || "microphone";
+      const by = new Nearness(levels()[name]);
+      near.current = { mic: name, by };
+      takeSkipped();
       const said: Said = { text: "", held: "" };
       const talk: Talk | undefined = withSession && { ...withSession, voiceAt: Date.now(), sending: false, holdUntil: 0, sendNow: false, queue: [], draining: false, speaking: false, playing: null, turn: null, cut: new Set(), deafUntil: 0, loudMs: 0, kept: [], tick: null };
-      const seg = new Segmenter(ctx.sampleRate, (clip) => queueClip(clip, ctx.sampleRate, said, talk));
+      const seg = new Segmenter(ctx.sampleRate, (clip) => queueClip(clip, ctx.sampleRate, said, talk), () => by.floor);
       const node = await tapNode(ctx, (block) => {
         if (live.current) live.current.blockAt = Date.now();
         if (!talk) return seg.push(block);
         const now = Date.now();
+        // Push to talk: the key is the ear. Nothing else in the room is heard, and nothing in it
+        // can cut a reply off; the key does that.
+        if (pttRef.current) {
+          if (!talkHeld.current) return;
+          talk.voiceAt = now;
+          return seg.push(block);
+        }
         if (!talk.speaking && now >= talk.deafUntil) {
           talk.kept.length = 0;
-          if (voiced(block)) talk.voiceAt = now;
+          if (voiced(block, by.floor)) talk.voiceAt = now;
           return seg.push(block);
         }
         // A reply is playing: the ear is closed, and only you talking over it opens it again.
@@ -576,7 +647,7 @@ export function VoiceStrip() {
         talk.kept.push(block);
         while (talk.kept.length * ms > BARGE_KEEP_MS) talk.kept.shift();
         if (!talk.speaking) return;
-        talk.loudMs = voiced(block, BARGE_RMS) ? talk.loudMs + ms : 0;
+        talk.loudMs = voiced(block, by.barge) ? talk.loudMs + ms : 0;
         if (talk.loudMs < BARGE_MS) return;
         hush(talk);
         talk.voiceAt = now;
@@ -587,7 +658,7 @@ export function VoiceStrip() {
           if (live.current?.talk !== talk) return;
           const s = getState().sessions.find((x) => x.id === talk.sessionId);
           if (s?.status !== "running") return stopStream(`${talk.title} has ended, and talk mode with it`);
-          if (talk.sending || talk.speaking || pendingRef.current || Date.now() < talk.holdUntil) return;
+          if (talk.sending || talk.speaking || talkHeld.current || pendingRef.current || Date.now() < talk.holdUntil) return;
           if (!said.text.trim()) return void (talk.sendNow = false);
           if (talk.sendNow || Date.now() - talk.voiceAt >= TURN_PAUSE_MS) void sendTurn(talk, said);
         }, 200);
@@ -784,6 +855,8 @@ export function VoiceStrip() {
     if (talk.tick) clearInterval(talk.tick);
     talk.tick = null;
     hush(talk);
+    talkHeld.current = false;
+    setHolding(false);
     setReplying(false);
     setTalking(null);
   }
@@ -882,17 +955,27 @@ export function VoiceStrip() {
   }
 
   /** One clip into the queue. The session (the one in view, outside talk mode) only biases the
-   * ear: the words join `said`, in the overlay, and the daemon hears the clip as the rest of it. */
-  function queueClip(clip: Float32Array, rate: number, said: Said, talk?: Talk) {
-    if (live.current) live.current.heardAt = Date.now();
+   * ear: the words join `said`, in the overlay, and the daemon hears the clip as the rest of it.
+   * One far below your usual level is somebody else's and is skipped, unless it is surely yours:
+   * said with the push-to-talk key down, or asked back (`yours`). */
+  function queueClip(clip: Float32Array, rate: number, said: Said, talk?: Talk, yours = false) {
     const target = talk ? talk.sessionId : getState().activeSessionId;
+    const { by } = near.current;
+    const loud = loudness(clip, rate);
+    if (!yours && !(talk && pttRef.current) && !by.near(loud)) return skip({ clip, rate, loud, said, talk, target });
+    if (live.current) live.current.heardAt = Date.now();
     bump(1);
     chain.current = chain.current.then(async () => {
       let wav: ArrayBuffer | undefined;
       try {
-        wav = await pcmToWav16k(clip, rate);
+        wav = await pcmToWav16k(lifted(clip, rate), rate);
         const text = await hear(wav, target ?? undefined, said.text);
         if (!text || unmounted.current) return;
+        // Only what had words in it says how loud you are; one asked back has already counted.
+        if (!yours) {
+          by.learn(loud);
+          saveLevel();
+        }
         const { body, stop } = splitStop(text);
         const joint = said.text ? (carriesOn(body) ? " " : `${said.held} `) : "";
         said.text = `${said.text}${joint}${body}`;
@@ -908,11 +991,49 @@ export function VoiceStrip() {
     });
   }
 
+  function saveLevel() {
+    const { mic, by } = near.current;
+    try {
+      localStorage.setItem(LEVELS_KEY, JSON.stringify({ ...levels(), [mic]: by }));
+    } catch {
+      // private mode
+    }
+  }
+
+  function skip(clip: Skipped) {
+    skipped.current = [...skipped.current, clip].slice(-SKIPPED_MAX);
+    setSkippedCount(skipped.current.length);
+    if (skippedTimer.current) clearTimeout(skippedTimer.current);
+    skippedTimer.current = setTimeout(takeSkipped, SKIPPED_MS);
+  }
+
+  function takeSkipped(): Skipped[] {
+    const clips = skipped.current;
+    skipped.current = [];
+    setSkippedCount(0);
+    if (skippedTimer.current) clearTimeout(skippedTimer.current);
+    skippedTimer.current = null;
+    return clips;
+  }
+
+  /** The skipped clips were you: they go where they would have gone, and the bar comes down so
+   * the next one as quiet is heard. Typed in, unsent, when listening has stopped since. */
+  async function keepSkipped() {
+    const clips = takeSkipped();
+    if (!clips.length) return;
+    near.current.by.loosen(Math.max(...clips.map((c) => c.loud)));
+    saveLevel();
+    const late = clips.filter((c) => live.current?.said !== c.said);
+    for (const c of clips) if (!late.includes(c)) queueClip(c.clip, c.rate, c.said, c.talk, true);
+    for (const c of late) if (c.target) keep(await pcmToWav16k(lifted(c.clip, c.rate), c.rate), c.target);
+    if (late.length) retryKept();
+  }
+
   async function deliver(blob: Blob, m: Mode, target: string | null) {
     setPhase("thinking");
     const h = m === "dictate" ? hand(target) : null;
     try {
-      const wav = await toWav16k(await blob.arrayBuffer(), context());
+      const wav = await toWav16k(await blob.arrayBuffer(), context(), true);
       if (h) return await dictate(wav, target, h);
 
       const question = await hear(wav, target ?? undefined);
@@ -1097,7 +1218,18 @@ export function VoiceStrip() {
       // While dictation is latched on, the same key turns it off; nothing else touches it.
       if (e.code === "AltRight" && !e.ctrlKey && phaseRef.current === "streaming") {
         if (!isMac) e.preventDefault();
+        const talk = live.current?.talk;
+        // In talk mode the key first of all shuts the reply up. Held, with push to talk on, it
+        // is also the ear; otherwise a press over a reply stops the reply and talk mode goes on.
+        if (talk && pttRef.current) {
+          hush(talk);
+          talk.deafUntil = 0;
+          talkHeld.current = true;
+          setHolding(true);
+          return;
+        }
         swallowUp.current = true;
+        if (talk && (talk.speaking || talk.queue.length)) return hush(talk);
         // Any render's stopStream will do: it reads only refs.
         stopStream();
         return;
@@ -1115,6 +1247,10 @@ export function VoiceStrip() {
     };
     const up = (e: KeyboardEvent) => {
       if (e.key === "Enter") enterDown.current = false;
+      if (e.code === "AltRight" && talkHeld.current) {
+        if (!isMac) e.preventDefault();
+        return releaseTalk();
+      }
       if (e.code === "AltRight" && swallowUp.current) {
         swallowUp.current = false;
         if (!isMac) e.preventDefault();
@@ -1134,7 +1270,10 @@ export function VoiceStrip() {
       stop();
     };
     // A hold that survives the window losing focus would leave the microphone open.
-    const blur = () => (phaseRef.current === "recording" || phaseRef.current === "arming") && cancel();
+    const blur = () => {
+      releaseTalk();
+      if (phaseRef.current === "recording" || phaseRef.current === "arming") cancel();
+    };
     addEventListener("keydown", down, true);
     addEventListener("keyup", up, true);
     addEventListener("blur", blur);
@@ -1157,7 +1296,7 @@ export function VoiceStrip() {
           : phase === "speaking"
             ? "speaking"
             : phase === "streaming"
-              ? `${!talking ? "dictating" : replying ? "speaking" : talkSession?.activity === "working" ? `${talking.title} is working` : `talking → ${talking.title}`}${pending ? " · transcribing…" : ""}`
+              ? `${!talking ? "dictating" : replying ? "speaking" : talkSession?.activity === "working" ? `${talking.title} is working` : ptt && !holding ? `muted · hold ${DICTATE_KEY} to talk` : `talking → ${talking.title}`}${pending ? " · transcribing…" : ""}`
               : "voice";
   const hot = phase === "recording" || phase === "streaming";
   const message = error ?? reply;
@@ -1173,7 +1312,7 @@ export function VoiceStrip() {
           <canvas ref={canvas} className="sb-wave" style={{ opacity: audible ? 1 : 0.4 }} />
           <button
             className="sb-item"
-            onPointerDown={() => (phase === "streaming" ? stopStream() : void start("ask"))}
+            onPointerDown={() => (phase !== "streaming" ? void start("ask") : replying && live.current?.talk ? hush(live.current.talk) : stopStream())}
             onPointerUp={stop}
             onPointerLeave={() => phase === "recording" && stop()}
             disabled={!ready?.ready || phase === "thinking" || phase === "speaking"}
@@ -1198,12 +1337,25 @@ export function VoiceStrip() {
             disabled={!ready?.ready || (phase !== "idle" && !talking)}
             title={
               talking
-                ? `stop talking with ${talking.title} (or tap ${DICTATE_KEY}); words not sent yet are typed into its prompt`
-                : "talk with the session in view: a pause sends what you said, and the start of its reply is read back to you. Talk over the reply to stop it"
+                ? `stop talking with ${talking.title}${ptt ? "" : ` (or tap ${DICTATE_KEY} when it is not speaking)`}; words not sent yet are typed into its prompt`
+                : `talk with the session in view: a pause sends what you said, and the start of its reply is read back to you. ${DICTATE_KEY} stops a reply`
             }
             style={{ color: talking ? "var(--warn)" : undefined }}
           >
             {talking ? "end talk" : "talk"}
+          </button>
+          <button
+            className="sb-item"
+            onClick={() => setPtt(!ptt)}
+            disabled={!ready?.ready}
+            title={
+              ptt
+                ? `talk mode is push to talk: you are heard only while you hold ${DICTATE_KEY}, pressing it stops a reply, and letting go sends what you said. Click for an open microphone`
+                : `talk mode has an open microphone: a pause sends what you said. Click for push to talk, where you are heard only while you hold ${DICTATE_KEY}`
+            }
+            style={{ color: talking && ptt ? (holding ? "var(--warn)" : "var(--fg-dim)") : undefined }}
+          >
+            {ptt ? "push to talk" : "open mic"}
           </button>
           <span onMouseEnter={() => openVocab(true)} onMouseLeave={() => openVocab(false)} style={{ display: "flex", height: "100%" }}>
             <button
@@ -1258,6 +1410,15 @@ export function VoiceStrip() {
           </div>,
           document.body,
         )}
+      {skippedCount > 0 && (
+        <button
+          className="sb-item"
+          onClick={() => void keepSkipped()}
+          title={`${skippedCount === 1 ? "something was" : `${skippedCount} things were`} said much more quietly than you usually speak, taken for someone else in the room and left out. Click if it was you: it is put back, and quieter speech is heard from now on`}
+        >
+          skipped {skippedCount} quiet · that was me
+        </button>
+      )}
       {keptCount > 0 && (
         <button
           className="sb-item"

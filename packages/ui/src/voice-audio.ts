@@ -3,10 +3,13 @@
 // on iOS — and whisper wants 16 kHz mono PCM, so the conversion happens here rather than adding
 // a media dependency to the daemon on two platforms.
 
+import { lifted } from "./nearness";
+
 const SAMPLE_RATE = 16_000;
 
-/** Whatever MediaRecorder produced → 16 kHz mono 16-bit WAV, which is what whisper.cpp reads. */
-export async function toWav16k(input: ArrayBuffer, ctx: AudioContext): Promise<ArrayBuffer> {
+/** Whatever MediaRecorder produced → 16 kHz mono 16-bit WAV, which is what whisper.cpp reads.
+ * `lift` is for a microphone opened without automatic gain. */
+export async function toWav16k(input: ArrayBuffer, ctx: AudioContext, lift = false): Promise<ArrayBuffer> {
   // The panel's own context, not a new one: browsers cap concurrent AudioContexts at about six,
   // and one per utterance bricked the panel after a handful of holds.
   const decoded = await ctx.decodeAudioData(input.slice(0));
@@ -16,8 +19,8 @@ export async function toWav16k(input: ArrayBuffer, ctx: AudioContext): Promise<A
   src.buffer = decoded;
   src.connect(offline.destination);
   src.start();
-  const out = await offline.startRendering();
-  return encodeWav(out.getChannelData(0), SAMPLE_RATE);
+  const out = (await offline.startRendering()).getChannelData(0);
+  return encodeWav(lift ? lifted(out, SAMPLE_RATE) : out, SAMPLE_RATE);
 }
 
 /** Raw samples at the capture rate → 16 kHz mono 16-bit WAV. */
@@ -59,13 +62,15 @@ export class Segmenter {
   private voicedMs = 0;
   private quietMs = 0;
 
-  constructor(private rate: number, private emit: (clip: Float32Array) => void) {}
+  /** `floor` is how loud a block is when it has a voice in it; a microphone without automatic
+   * gain needs it to follow the speaker. */
+  constructor(private rate: number, private emit: (clip: Float32Array) => void, private floor: () => number = () => VOICED_RMS) {}
 
   push(block: Float32Array): void {
     const ms = (block.length / this.rate) * 1000;
     this.blocks.push(block);
     this.samples += block.length;
-    if (rms(block) > VOICED_RMS) {
+    if (rms(block) > this.floor()) {
       this.voicedMs += ms;
       this.quietMs = 0;
     } else {
@@ -160,9 +165,10 @@ export const MIC_OPEN_MS = 15_000;
 const MIC_SILENT_MS = 3_000;
 
 /** The capture device, given up on after MIC_OPEN_MS. One that opens after that is closed again
- * as it arrives, so a late answer does not leave the microphone live with nobody holding it. */
-export async function openMic(): Promise<MediaStream> {
-  const opening = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+ * as it arrives, so a late answer does not leave the microphone live with nobody holding it.
+ * `autoGain` off keeps a far voice quieter than a near one (nearness.ts). */
+export async function openMic(autoGain = true): Promise<MediaStream> {
+  const opening = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: autoGain } });
   try {
     return await within(opening, MIC_OPEN_MS, "the microphone");
   } catch (e) {

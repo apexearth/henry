@@ -221,6 +221,11 @@ input { background: var(--bg); border: 1px solid var(--border); border-radius: 4
 .rail-group-h .hide { flex: none; opacity: 0; background: none; border: none; padding: 0 2px; color: var(--fg-dim); font-size: 11px; }
 .rail-group-h:hover .hide { opacity: 1; }
 .rail-group-h .hide:hover { color: var(--fg); }
+/* A topic is a block of its own colour, the one its name is in; "no topic" stays plain below. */
+.rail-group.tinted { --tinted: color-mix(in srgb, var(--tint) 6%, var(--bg-2)); background: color-mix(in srgb, var(--tint) 6%, transparent); margin-bottom: 4px; }
+.rail-group.tinted .rail-group-h, html.backdrop-wide .rail-group.tinted .rail-group-h { background: color-mix(in srgb, var(--tint) 13%, var(--bg-2)); }
+.rail-group.tinted .rail-item:not(.active, .talking):hover { background: color-mix(in srgb, var(--tint) 14%, var(--bg-2)); }
+.rail-group.tinted .rail-item:not(.active, .talking) .mark.claude.on .eye { fill: var(--tinted); }
 /* A topic's header opens the topic: its brief, its notes, its coordinator. */
 .rail-group-h .name.topic { background: none; border: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .rail-group-h .name.topic:hover { text-decoration: underline; }

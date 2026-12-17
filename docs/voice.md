@@ -158,8 +158,9 @@ strip, records and plays.
   spoken before the Enter (in memory and on the stored prompt event, so a daemon restart
   mid-turn does not lose it), and the prompt hook that follows adds a note to that prompt
   alone: everything you write this turn is heard, so say one line before long work, speak up
-  only for what is worth hearing, and put anything to be read (a table, code, a long list)
-  after what you would say aloud. The session writes its own spoken answer; no second model
+  only for what is worth hearing, answer as in a conversation (casual, one to three sentences,
+  then stop and let them reply), and put anything to be read (a table, code, a long list)
+  after what you would say aloud. What is spoken of one message is capped well under a minute. The session writes its own spoken answer; no second model
   paraphrases it. Each message it writes is spoken as it lands in the transcript, the lines
   between tool calls as well as the last, so "let me check" comes before the checking; the
   Stop hook speaks the final message only if the transcript has not already. Of each message
@@ -176,8 +177,26 @@ strip, records and plays.
   segmenter, or Henry would transcribe its own voice into the prompt and send it. It listens
   only for you talking over it (a higher bar than a word, held a third of a second, since echo
   cancellation leaves some of the reply in the room): that stops the reply, drops what of it
-  had yet to arrive, and what you said from just before is your next turn. A spoken notice for
+  had yet to arrive, and what you said from just before is your next turn. Talking over it is
+  the unreliable way, so the dictation key does the same: a press while a reply plays stops
+  the reply and leaves talk mode on (as does a click on the strip's voice label), and only a
+  press in silence ends talk mode. A spoken notice for
   a turn answered this way is skipped, since it would say the same thing.
+- **Push to talk keeps the room out of it.** The strip's "open mic" / "push to talk" switch
+  (kept in the window's storage) makes talk mode hear you only while the dictation key is
+  held. Pressing it stops a reply, letting go sends what you said at once, and nothing said or
+  heard with the key up reaches the segmenter or can cut a reply off. Talk mode then ends from
+  its button.
+- **A voice across the room is told by its loudness** (`ui/src/nearness.ts`). Dictation and open-mic
+  talk mode learn how loud you usually are on each microphone, from clips that had words in
+  them, and skip a clip more than 12 dB under that. It leans towards hearing you: nothing is
+  skipped for the first few clips, a clip is judged by its loudest quarter second so trailing
+  off is fine, each quiet clip that passes lowers the bar, and a skipped one is offered back in
+  the strip for half a minute ("that was me"), which lowers the bar at once. Clips said with the
+  push-to-talk key down are never skipped. The strip opens the microphone without automatic
+  gain, which would even out near and far, so the speech and talk-over thresholds follow your
+  level and a quiet clip is amplified before whisper gets it. It cannot separate two people
+  talking at once, nor tell you from someone as loud beside you.
 - **Henry may type into a session; only you may send, except in talk mode.** Dictation (hold
   right ⌥) and a relayed message ("tell the indexer session to stop the backfill", which the
   model answers with a `TELL:` directive) both put text in a session's prompt and stop there.

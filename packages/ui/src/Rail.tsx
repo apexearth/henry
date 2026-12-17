@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { isClaudeSession, type Session, type SessionActivity, type Topic } from "@henry/shared";
 import { useRang } from "./chime";
 import { ContextMenu } from "./ContextMenu";
@@ -285,7 +285,8 @@ function Rail({ onNew }: { onNew: () => void }) {
   const out = usePoppedOut();
 
   // The repo sub-label repeats the header under "by folder" / "by repo", so it only shows
-  // where it is the row's only repo cue.
+  // where it is the row's only repo cue. "No topic" is such a place too: what is in it has
+  // nothing else in common.
   const showSub = groupBy === "none" || groupBy === "attention";
   // Machines are delimited only once a paired machine's sessions are listed; on its own,
   // this machine's list has no header to carry.
@@ -309,7 +310,7 @@ function Rail({ onNew }: { onNew: () => void }) {
       )}
       <div className="rail-list">
         {groups.map((g, gi) => (
-          <div key={g.key} className="rail-group">
+          <div key={g.key} className={"rail-group" + (g.topicId ? " tinted" : "")} style={g.topicId ? ({ "--tint": hueText(g.hue!) } as CSSProperties) : undefined}>
             {relayed && (gi === 0 || groups[gi - 1]!.peer !== g.peer) && (
               <button className={"rail-machine-h" + (g.peer ? " remote" : "")}
                 onClick={() => toggleMachine(g.peer)}
@@ -377,7 +378,7 @@ function Rail({ onNew }: { onNew: () => void }) {
                   {forkedFrom && <span className="forked" aria-label={`forked from ${forkedFrom}`}>⑂</span>}
                   {s.coordinator && <span className="coord" aria-label="coordinator">◆</span>}
                   <span className="title">{title}</span>
-                  {s.title !== repo && showSub && !s.coordinator && <span className="sub" style={{ color: hueText(nameHue(repo)) }}>{repo}</span>}
+                  {s.title !== repo && (showSub || (groupBy === "topic" && !g.topicId)) && !s.coordinator && <span className="sub" style={{ color: hueText(nameHue(repo)) }}>{repo}</span>}
                   {/* A topic's member listed with its topic, on another machine than its own. */}
                   {s.peer !== g.peer && <span className="sub" style={{ color: hueText(nameHue(s.peer ?? host ?? "")) }}>on {s.peer ?? host ?? "this machine"}</span>}
                   {chips.slice(0, 1).map(({ topic, reason }) => (
