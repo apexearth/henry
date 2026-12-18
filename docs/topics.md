@@ -25,7 +25,7 @@ Several sessions on one subject, kept aware of each other by a session that sits
   runs in `<henry home>/coordinator`, one folder for all of them so Claude Code asks to trust
   it once, with `--append-system-prompt-file` (its standing instructions, `COORDINATOR_PROMPT`)
   and `--disallowed-tools` for every file, shell and subagent tool. It works from summaries,
-  like voice and notes filling: prompts, activity, files written, git state, commits, last replies. Never
+  never the work itself: prompts, activity, files written, git state, commits, last replies. Never
   source or diffs. Resuming an exited coordinator makes it the coordinator again, flags and
   all, unless the topic already has one running; a fork of one is not a coordinator. The rail
   names a coordinator after its topic, since Claude Code retitles the terminal as it likes.
@@ -69,10 +69,9 @@ machine checks that it is a member and that the text carries the label, then que
   night. A member on another machine sends its reply over its link (`/api/topic/reply`); the
 topic's machine takes it only from a session it sees in the topic, and names that member's
 machine in the label. A turn you start in a member is yours and sends nothing back.
-- **What needs you goes on your list, not only in the terminal.** Replies land on top of what the
-  coordinator last said to you, so its instructions say to put a decision it is waiting on, or
-  something you must not forget, on your list with `henry_ask` as well, and not to repeat a question
-  a member already put there itself. The list opens on the topic you are in ([notes.md](notes.md)).
+- **A coordinator repeats what is still open.** Replies land on top of what it last said to you, so
+  its instructions say to end each message to you with the decisions it or the members are still
+  waiting on you for, a line each, and to leave out what is settled.
 - **Membership changes only when you ask.** A coordinator adds or removes a session when your
   message says to; otherwise it suggests, and the rail shows `→ <topic>?` on that row until you
   accept (it joins) or dismiss it (that suggestion never comes back). Only running Claude

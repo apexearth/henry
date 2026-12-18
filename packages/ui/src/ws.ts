@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { baseName } from "./platform";
 import { soloSessionId } from "./popout";
 import { nameHue } from "./theme";
-import { isClaudeSession, type Attention, type ClientMessage, type Flag, type HenryConfig, type HenryEvent, type Note, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
+import { isClaudeSession, type Attention, type ClientMessage, type Flag, type HenryConfig, type HenryEvent, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
 
 export type PtyMessage = Extract<ServerMessage, { type: "pty:data" | "pty:scrollback" | "pty:exit" }>;
 
@@ -28,9 +28,6 @@ export interface UiState {
   /** Every connected machine's open topics (daemon/topics.ts), a peer's tagged `peer`. */
   topics: Topic[];
   usage: Usage;
-  /** What sessions need from you (daemon/notes.ts), the same on every paired machine; removed
-   * and answered ones are dropped. */
-  notes: Note[];
   config: HenryConfig | null;
   /** The daemon has no user-chosen reposRoot yet; the setup modal blocks until it does. */
   firstRun: boolean;
@@ -75,7 +72,6 @@ let state: UiState = {
   attention: [],
   topics: [],
   usage: { perSession: {}, updatedAt: 0 },
-  notes: [],
   config: null,
   firstRun: false,
   host: null,
@@ -266,7 +262,6 @@ function handle(m: ServerMessage): void {
         attention: m.attention ?? [],
         topics: m.topics ?? [],
         usage: m.usage,
-        notes: (m.notes ?? []).filter((n) => !n.deleted).sort(queueOrder),
         config: m.config,
         firstRun: m.firstRun,
         host: m.host ?? null,
@@ -323,12 +318,6 @@ function handle(m: ServerMessage): void {
     case "usage:session":
       setState({ usage: { ...state.usage, updatedAt: Math.max(state.usage.updatedAt, m.updatedAt), perSession: { ...state.usage.perSession, [m.sessionId]: m.usage } } });
       return;
-    case "notes:update": {
-      const changed = new Map(m.notes.map((n) => [n.id, n]));
-      const kept = state.notes.filter((n) => !changed.has(n.id));
-      setState({ notes: [...kept, ...m.notes.filter((n) => !n.deleted)].sort(queueOrder) });
-      return;
-    }
     case "repo:diff":
       setState({ diffs: { ...state.diffs, [`${m.sessionId}\n${m.repoPath}`]: { diff: m.diff, baseline: m.baseline } } });
       return;
@@ -768,26 +757,6 @@ export function closeTopic(topicId: string): void {
 /** Coordinators' open suggestions that this session joins their topic. */
 export function suggestionsFor(sessionId: string, s: UiState = state): { topic: Topic; reason: string }[] {
   return s.topics.flatMap((t) => t.suggestions.filter((x) => x.sessionId === sessionId).map((x) => ({ topic: t, reason: x.reason })));
-}
-
-// ---- notes ----
-
-/** Notes are a queue: the front first, new and put-off notes at the end. */
-export const queueOrder = (a: Note, b: Note) => (a.queuedAt ?? a.createdAt) - (b.queuedAt ?? b.createdAt);
-
-/** Not now: to the end of the list. */
-export function deferNote(id: string): void {
-  send({ type: "note:defer", id });
-}
-
-/** Answer a session's question: the note closes and the answer is typed into that session. */
-export function answerNote(id: string, text: string): void {
-  send({ type: "note:answer", id, text });
-}
-
-/** `removed: false` brings a removed note back (undo). */
-export function removeNote(id: string, removed = true): void {
-  send({ type: "note:remove", id, removed });
 }
 
 export function requestDiff(sessionId: string, repoPath: string): void {

@@ -2,7 +2,7 @@
 // later milestones only add queries here.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Mail, type Note, type Session, type SessionUsage } from "@henry/shared";
+import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Mail, type Session, type SessionUsage } from "@henry/shared";
 import { henryDir } from "./config";
 
 export const dbPath = join(henryDir, "henry.db");
@@ -119,18 +119,6 @@ CREATE TABLE IF NOT EXISTS mail (
 CREATE INDEX IF NOT EXISTS mail_to ON mail (to_id, state);
 CREATE INDEX IF NOT EXISTS mail_from ON mail (from_id, ts);
 
--- notes.ts: every paired machine's notes, removed ones kept a while as tombstones.
-CREATE TABLE IF NOT EXISTS notes (
-  id TEXT PRIMARY KEY,
-  text TEXT NOT NULL,
-  host TEXT NOT NULL,
-  session_id TEXT,
-  session_title TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  deleted INTEGER NOT NULL DEFAULT 0
-);
-
 CREATE TABLE IF NOT EXISTS repo_baselines (
   session_id TEXT NOT NULL,
   repo_path TEXT NOT NULL,
@@ -169,15 +157,9 @@ for (const col of ["context_tokens", "context_window"]) {
   }
 }
 
-// The overseer's playbook, which notes replaced.
+// Gone features. The `notes` table (the retired "Needs you" list) is left where it exists, unread,
+// since it holds what was asked.
 db.exec("DROP TABLE IF EXISTS playbook");
-{
-  const cols = new Set((db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).map((c) => c.name));
-  for (const [col, type] of [["queued_at", "INTEGER"], ["topic_id", "TEXT"], ["options", "TEXT"], ["reminder", "INTEGER"], ["answer", "TEXT"], ["auto", "INTEGER"], ["detail", "TEXT"]]) {
-    if (!cols.has(col!)) db.exec(`ALTER TABLE notes ADD COLUMN ${col} ${type}`);
-  }
-}
-// "Fill from sessions", which sessions writing their own notes replaced.
 db.exec("DROP TABLE IF EXISTS note_checks");
 // sessions.host: which machine's daemon owns the session (groundwork for multi-machine).
 // sessions.kind / claude_active: plain terminals next to Claude sessions.
@@ -614,64 +596,6 @@ export function dismissTopicSuggestion(topicId: string, sessionId: string, ts: n
 /** Every open suggestion for a session: it joined a topic, so none of them is a question any more. */
 export function clearTopicSuggestions(sessionId: string): void {
   db.prepare("DELETE FROM topic_suggestions WHERE session_id = ? AND dismissed_at IS NULL").run(sessionId);
-}
-
-// ---- notes ----
-
-interface NoteRow {
-  id: string; text: string; host: string; session_id: string | null; session_title: string | null; topic_id: string | null;
-  options: string | null; reminder: number | null; auto: number | null; detail: string | null; answer: string | null; created_at: number; queued_at: number | null; updated_at: number; deleted: number;
-}
-
-function rowToNote(r: NoteRow): Note {
-  let options: string[] | undefined;
-  try {
-    options = r.options ? (JSON.parse(r.options) as string[]) : undefined;
-  } catch {
-    options = undefined;
-  }
-  return {
-    id: r.id,
-    text: r.text,
-    host: r.host,
-    sessionId: r.session_id ?? undefined,
-    sessionTitle: r.session_title ?? undefined,
-    topicId: r.topic_id ?? undefined,
-    options,
-    reminder: r.reminder ? true : undefined,
-    auto: r.auto ? true : undefined,
-    detail: r.detail ?? undefined,
-    answer: r.answer ?? undefined,
-    createdAt: r.created_at,
-    queuedAt: r.queued_at ?? undefined,
-    updatedAt: r.updated_at,
-    deleted: r.deleted ? true : undefined,
-  };
-}
-
-export function putNote(n: Note): void {
-  db.prepare(`INSERT INTO notes (id, text, host, session_id, session_title, topic_id, options, reminder, auto, detail, answer, created_at, queued_at, updated_at, deleted)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET text = excluded.text, host = excluded.host, session_id = excluded.session_id, session_title = excluded.session_title,
-      topic_id = excluded.topic_id, options = excluded.options, reminder = excluded.reminder, auto = excluded.auto, detail = excluded.detail, answer = excluded.answer,
-      created_at = excluded.created_at, queued_at = excluded.queued_at, updated_at = excluded.updated_at, deleted = excluded.deleted`)
-    .run(
-      n.id, n.text, n.host, n.sessionId ?? null, n.sessionTitle ?? null, n.topicId ?? null, n.options?.length ? JSON.stringify(n.options) : null,
-      n.reminder ? 1 : 0, n.auto ? 1 : 0, n.detail ?? null, n.answer ?? null, n.createdAt, n.queuedAt ?? null, n.updatedAt, n.deleted ? 1 : 0,
-    );
-}
-
-export function getNote(id: string): Note | undefined {
-  const r = db.prepare("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
-  return r ? rowToNote(r) : undefined;
-}
-
-export function listNotes(): Note[] {
-  return (db.prepare("SELECT * FROM notes ORDER BY COALESCE(queued_at, created_at)").all() as NoteRow[]).map(rowToNote);
-}
-
-export function pruneNoteTombstones(before: number): number {
-  return db.prepare("DELETE FROM notes WHERE deleted = 1 AND updated_at < ?").run(before).changes;
 }
 
 // ---- mail ----

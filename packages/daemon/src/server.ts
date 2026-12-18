@@ -27,7 +27,6 @@ import * as mail from "./mail";
 import * as messages from "./messages";
 import * as notify from "./notify";
 import * as announce from "./announce";
-import * as notes from "./notes";
 import * as phone from "./phone";
 import { revealSpec } from "./platform";
 import * as seen from "./seen";
@@ -166,10 +165,10 @@ export function buildState(): StateSnapshot {
   return federation.merge(localState());
 }
 
-/** What a peer is shown: our sessions, repos, flags, usage, topics, notes. Never the config (keys). */
+/** What a peer is shown: our sessions, repos, flags, usage, topics. Never the config (keys). */
 function peerState(): FedState {
   const { config: _config, uiBuild: _build, firstRun: _first, ...rest } = localState();
-  // A daemon from before notes reads `playbook` without a guard and drops the link when it is
+  // A much older daemon reads `playbook` without a guard and drops the link when it is
   // missing; an empty one keeps a not-yet-updated machine linked.
   const compat: FedState & { playbook: [] } = { ...rest, playbook: [] };
   return compat;
@@ -186,7 +185,6 @@ function localState(): StateSnapshot {
     attention: attention.open(),
     topics: topics.list(),
     usage,
-    notes: notes.list(),
     config,
     firstRun: isFirstRun(),
     uiBuild,
@@ -214,7 +212,6 @@ function sweepHistory(): void {
   try {
     const images = pruneAttachments(config.retentionDays);
     if (images) console.log(`[henry] removed ${images} attached images older than ${config.retentionDays}d`);
-    notes.prune();
     const c = db.pruneHistory(config.retentionDays);
     if (c && c.events + c.flags + c.snapshots + c.presence) {
       console.log(`[henry] pruned history older than ${config.retentionDays}d: ${c.events} events, ${c.flags} flags, ${c.snapshots} usage snapshots, ${c.presence} presence minutes`);
@@ -254,7 +251,6 @@ sessions.on("update", (session) => broadcast({ type: "session:update", session }
 const sizes = new WeakMap<Client, Map<string, { cols: number; rows: number }>>();
 
 async function handleMessage(client: Client, msg: ClientMessage): Promise<void> {
-  if (msg.type.startsWith("note")) return noteMessage(client, msg);
   // A session relayed from a paired machine: its link answers, in the same shapes. Not for a
   // peer, though: pairing is between two machines, and a peer must not reach our other peers
   // through us (its own pairing with them is the only way).
@@ -390,27 +386,6 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
   }
 }
 
-/** Notes are kept on every machine, so nothing here is routed to a peer: the change is made here
- * and spreads (notes.ts), and an answer is typed in by the asking session's own machine when the
- * change reaches it. A peer merges; a window answers, puts off and removes. */
-function noteMessage(client: Client, msg: ClientMessage): void {
-  if (client.fromPeer) {
-    if (msg.type === "notes:merge") notes.merge(msg.notes);
-    return;
-  }
-  switch (msg.type) {
-    case "note:answer":
-      notes.answer(msg.id, msg.text);
-      return;
-    case "note:defer":
-      notes.defer(msg.id);
-      return;
-    case "note:remove":
-      notes.remove(msg.id, msg.removed);
-      return;
-  }
-}
-
 async function topicMessage(msg: Extract<ClientMessage, { type: `topic:${string}` }>): Promise<topics.Result<unknown>> {
   switch (msg.type) {
     case "topic:create":
@@ -538,17 +513,6 @@ export async function startServer(): Promise<void> {
   attention.setWindowCount(windowCount);
   attention.start();
   topics.setBroadcast(broadcast);
-  notes.setOutputs(broadcast, federation.pushNotes);
-  notes.setDeps({
-    me: localHost,
-    session: (id) => sessions.get(id),
-    title: (s) => (s.coordinator && s.topicId ? `◆ ${topics.get(s.topicId)?.name ?? s.title}` : s.title),
-    queue: (to, text) => {
-      const r = topics.queueText(to, text, true, 5);
-      return r.ok ? { ok: true } : r;
-    },
-    typedSince: engagement.typedSince,
-  });
   topics.start();
   restore.start(broadcast);
   sleep.start();
@@ -642,7 +606,7 @@ export async function startServer(): Promise<void> {
     files.forgetDir(root);
     broadcast({ type: "files:changed", root });
   });
-  federation.init({ handleMessage, localState: peerState, handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"), toWindows, publishSession, buildState, mergeNotes: notes.merge, localNotes: notes.list });
+  federation.init({ handleMessage, localState: peerState, handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"), toWindows, publishSession, buildState });
   federation.start();
   // After federation: the phone listener resolves the tailnet address the same way it does.
   phone.start((hostname, port, tls) => {

@@ -69,8 +69,7 @@ until it is back. Two machines that both listen dial each other, so each window 
   hides that machine's rows (the header keeps its count, so it can be unfolded) and takes them
   out of ⌘1..9 / ⌘↑↓. Folding is a view choice, persisted per browser; the link stays up and
   the sessions keep running. File peeks and ⌘K read from the machine of the
-  session you are looking at. Notes are not mirrored but kept whole on every machine, and
-  spread further than sessions do (notes.md).
+  session you are looking at.
 - **A copy lands on the machine you are sitting at.** Claude Code copies its selection to
   the clipboard of the machine it runs on and also by OSC 52; the window's terminal takes
   the OSC 52 write into the browser's clipboard, so a peer session's copy pastes here. Clipboard

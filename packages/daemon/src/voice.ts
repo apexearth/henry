@@ -19,7 +19,6 @@ import { config } from "./config";
 import * as db from "./db";
 import * as federation from "./federation";
 import * as git from "./git";
-import * as notes from "./notes";
 import { readHistory } from "./history";
 import { askBackend, eventLine, liveSessions, oneLine, safeRepos, sessionDetail, sessionHeader } from "./overseer";
 import { STT_INSTALL_HINT, speakSpec } from "./platform";
@@ -69,7 +68,7 @@ const THREAD_TURNS = 10;
 const THREAD_TURN_CHARS = 600;
 const THREAD_IDLE_MS = 30 * 60_000;
 
-export const SYSTEM_PROMPT = `You are Henry's voice. You speak with the person whose Claude Code sessions you watch, while they work. You are given the event stream, safeguard flags, repo-level git summaries, the user's list of what sessions are waiting on them for, and the tail of the actual conversation in the session they are working in — what was said, word for word, rather than a summary of it. The sessions may be spread over several machines; each is marked "here" or "on <machine>", and you see all of them the same way, so answer about the whole picture unless they ask about one machine.
+export const SYSTEM_PROMPT = `You are Henry's voice. You speak with the person whose Claude Code sessions you watch, while they work. You are given the event stream, safeguard flags, repo-level git summaries, and the tail of the actual conversation in the session they are working in — what was said, word for word, rather than a summary of it. The sessions may be spread over several machines; each is marked "here" or "on <machine>", and you see all of them the same way, so answer about the whole picture unless they ask about one machine.
 
 Asked for a summary, what is going on, what they should be thinking about, or what they may have forgotten: sweep every session and lead with what needs them — a session waiting on input or asking for them, an unread flag, unpushed or uncommitted work, something that has gone quiet mid-task — before anything that is simply progressing. Name the session for each point.
 
@@ -852,15 +851,6 @@ export function threadBlock(now = Date.now()): string {
   return `The conversation so far, oldest first. The user's lines are speech-to-text; yours are what was spoken back:\n${lines.join("\n")}`;
 }
 
-/** The user's list (notes.ts), every machine's: what sessions are waiting on them for, or asked
- * them not to forget. */
-function notesBlock(): string {
-  const live = notes.list().filter((n) => !n.deleted);
-  if (!live.length) return "";
-  const lines = live.map((n) => `- ${n.reminder ? "(reminder) " : ""}${oneLine(n.text, 300)}${n.options ? ` [${n.options.join(" / ")}]` : ""}${n.sessionTitle ? ` (from "${n.sessionTitle}")` : ""}`);
-  return `The user's list: questions sessions are waiting on them to answer, and things sessions asked them not to forget, front of the queue first:\n${lines.join("\n")}`;
-}
-
 export function resetThreadForTests(): void {
   thread = [];
 }
@@ -879,7 +869,6 @@ export async function answer(transcript: string): Promise<VoiceReply> {
   const context = [
     roster(seen, new Set(placed.map((p) => p.session.id))),
     detailBlocks(placed),
-    notesBlock(),
     activityBlocks(placed),
     tail,
     openable(repos),

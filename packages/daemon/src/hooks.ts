@@ -12,7 +12,6 @@ import * as db from "./db";
 import * as engagement from "./engagement";
 import * as git from "./git";
 import * as mail from "./mail";
-import * as notes from "./notes";
 import * as rules from "./rules";
 import { broadcast } from "./server";
 import { sessions } from "./sessions";
@@ -24,8 +23,7 @@ export interface IngestResult {
   event?: HenryEvent;
   flag?: Flag;
   /** Text for Claude Code to add to the prompt being submitted: the session's topic, when it
-   * changed since its last prompt (topics.ts), its notes still open on your list (notes.ts), and
-   * that the prompt was spoken and the reply will be heard (talk.ts), all on UserPromptSubmit; and
+   * changed since its last prompt (topics.ts), and that the prompt was spoken and the reply will be heard (talk.ts), all on UserPromptSubmit; and
    * mail from other sessions (mail.ts), on that or on a PostToolUse. */
   context?: string;
   /** A Stop that is not the end: the session has mail, and carries on with this as the reason.
@@ -184,13 +182,6 @@ function ingestHookInner(body: HookBody): IngestResult {
     } catch (e) {
       console.error("[hook] topic context failed:", e);
     }
-    try {
-      notes.onPrompt(session.id, event.ts);
-      const open = notes.reminderFor(session.id);
-      if (open) result.context = result.context ? `${result.context}\n\n${open}` : open;
-    } catch (e) {
-      console.error("[hook] notes reminder failed:", e);
-    }
     if (heard) result.context = result.context ? `${result.context}\n\n${heard}` : heard;
     if (mailed) result.context = result.context ? `${result.context}\n\n${mailed}` : mailed;
   }
@@ -198,11 +189,6 @@ function ingestHookInner(body: HookBody): IngestResult {
   // the plain Stop, or with the one after Henry's own mail sent it back.
   if (hookEvent === "Stop" && !post.block && (!payload.stop_hook_active || post.resumed)) {
     topics.onStop(session.id).catch((e) => console.error("[hook] topic reply failed:", e));
-    try {
-      notes.onStop(session, str(payload.last_assistant_message), event.ts);
-    } catch (e) {
-      console.error("[hook] notes from turn failed:", e);
-    }
     talk.onStop(session, str(payload.last_assistant_message), event.ts).catch((e) => console.error("[hook] spoken reply failed:", e));
   }
 

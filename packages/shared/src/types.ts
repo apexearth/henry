@@ -267,42 +267,6 @@ export interface Notice {
   audio?: string;
 }
 
-/** Something a session needs from you, put on your list with `henry_ask` (daemon/notes.ts): a
- * question it is waiting on, or something you must not forget. Every paired machine holds the
- * same list: the newest change to a note wins wherever it was made. */
-export interface Note {
-  /** Short: the session reads it out of the tool's answer and types it back to withdraw the note. */
-  id: string;
-  text: string;
-  /** The machine of the session that wrote it; only that machine delivers an answer. */
-  host: string;
-  /** The session that wrote it, and its title then: the session may be on another machine, or gone. */
-  sessionId?: string;
-  sessionTitle?: string;
-  /** The topic that session was in when it wrote the note, so the list can show one topic's. */
-  topicId?: string;
-  /** Choices for a question, offered as buttons; a typed answer is always allowed too. */
-  options?: string[];
-  /** Nothing to answer: something to keep in mind, ticked off when it no longer matters. */
-  reminder?: boolean;
-  /** Henry took it from the end of the session's turn, not from `henry_ask`: it closes when you
-   * next type into that session, which is you answering there. */
-  auto?: boolean;
-  /** The end of the message a taken question came from, for what the question leaves out. */
-  detail?: string;
-  /** What you answered from the list. Set together with `deleted`; the session's machine types
-   * it into the session when the change reaches it. */
-  answer?: string;
-  createdAt: number;
-  /** Its place in the list, which is a queue: worked from the top, new and put-off notes join the
-   * end. Absent means `createdAt`. */
-  queuedAt?: number;
-  /** Last edit or removal; of two copies of a note, the one changed later is the note. */
-  updatedAt: number;
-  /** Removed. Kept a while so a machine that was offline learns it is gone. */
-  deleted?: boolean;
-}
-
 export interface RateWindow {
   /** 0..1 fraction of the limit used. */
   utilization: number;

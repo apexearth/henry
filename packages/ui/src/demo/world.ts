@@ -1,6 +1,6 @@
 // A morning's worth of made-up work, for `?demo` (see ./install.ts). Everything the panels
 // read is here: sessions on two machines, the repos they touched, flags, an open ask, usage,
-// your notes and your own day. Times are relative to now so the "4m" labels and
+// and your own day. Times are relative to now so the "4m" labels and
 // the sparklines read the same whenever the page is opened.
 import {
   DEFAULT_CONFIG,
@@ -18,7 +18,6 @@ import {
   type HumanStats,
   type PeerStatus,
   type PhoneStatus,
-  type Note,
   type RepoPickerEntry,
   type RepoPrs,
   type RepoState,
@@ -176,18 +175,6 @@ export const usage: Usage = {
   updatedAt: ago(MIN),
 };
 
-export const notes: Note[] = [
-  {
-    id: "n1", text: "Retry-After: the time the next token lands, or a flat 60 like the old limiter?", host: HOST,
-    options: ["time of the next token", "flat 60"], sessionId: "d1", sessionTitle: "rate limiter", createdAt: ago(40 * MIN), updatedAt: ago(40 * MIN),
-  },
-  {
-    id: "n2", text: "The provider pin went straight onto main. Move it to a branch before anyone pulls.", host: HOST, reminder: true,
-    sessionId: "d3", sessionTitle: "terraform drift", createdAt: ago(25 * MIN), updatedAt: ago(25 * MIN),
-  },
-  { id: "n3", text: "Can I run the e2e suite 25 times to catch the flake? About 20 minutes of CI.", host: PEER, sessionId: "d2", sessionTitle: "flaky e2e", createdAt: ago(3 * HOUR), updatedAt: ago(3 * HOUR) },
-];
-
 export const config: HenryConfig = {
   ...DEFAULT_CONFIG,
   host: HOST,
@@ -200,7 +187,7 @@ export const peers: PeerStatus[] = [
 ];
 
 export const state: StateSnapshot = {
-  sessions, repos, flags, attention, usage, notes, config, firstRun: false, host: HOST, peers,
+  sessions, repos, flags, attention, usage, config, firstRun: false, host: HOST, peers,
 };
 
 // ---- REST answers ----

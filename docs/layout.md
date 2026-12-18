@@ -4,7 +4,7 @@ The dock, the stage, the status strip, the topbar and the backdrop behind the te
 
 ```
 ┌──────────┬──────────────────────────────────────┬──────────────────────┐
-│ sessions │                                      │ Files│Flags│Notes (3)│
+│ sessions │                                      │ Files│Flags (2)│Usage│
 │ ▣ Rail fi│                                      │ ▾ henry main ↑2 ±5 ⑂↗│
 │ ▣ Stealth│         xterm.js (WebGL)             │   ▸ packages         │
 │ >_ henry │         one per session              │   M PLAN.md          │
@@ -24,7 +24,7 @@ dismissed. Changes is a pane of its own under the tool tabs rather than a tab, s
 glanced at while another tool is in front. Voice is not in the dock at all: it sits in the
 middle of the status strip (voice.md). The arrangement is saved to localStorage
 (`henry.layout.v5`; a v3 or v4 layout is read once and gains the Changes pane, where its Voice
-pane was if it had one; a Voice pane in any saved layout is dropped on restore; a v2 layout has
+pane was if it had one; a pane Henry no longer has, such as Voice or Notes, is dropped from any saved layout on restore; a v2 layout has
 its usage pane folded into the tabs) and restored on load; "reset layout" restores the picture
 above.
 The selected session is saved too (`henry.active`, id + cwd), so a refresh reopens where you

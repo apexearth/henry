@@ -7,7 +7,7 @@ import { TerminalView } from "./Terminal";
 import { ContextSky } from "./ContextSky";
 import { FileView } from "./FileView";
 import { FilesPane } from "./FilesPane";
-import { BoundFlags, BoundHistory, BoundNotes, BoundUsage, useSessionFlags } from "./panels/bound";
+import { BoundFlags, BoundHistory, BoundUsage, useSessionFlags } from "./panels/bound";
 import { ChangesPanel } from "./panels/Changes";
 import { setActive, useStore } from "./ws";
 import { usePoppedOut } from "./popout";
@@ -66,15 +66,6 @@ function FlagsDock({ api }: IDockviewPanelProps) {
 /** The history pane scrolls its own list, so it owns the box rather than sitting in dock-body. */
 function HistoryDock() {
   return <div className="dock-body" style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}><BoundHistory /></div>;
-}
-
-/** The count on the tab is the reminder: it is there even while another tool is in front. */
-function NotesDock({ api }: IDockviewPanelProps) {
-  const count = useStore((s) => s.notes.length);
-  useEffect(() => {
-    api.setTitle(count ? `Needs you (${count})` : "Needs you");
-  }, [api, count]);
-  return <div className="dock-body"><BoundNotes /></div>;
 }
 
 function UsageDock() {
@@ -136,7 +127,6 @@ const components = {
   files: FilesDock,
   history: HistoryDock,
   flags: FlagsDock,
-  notes: NotesDock,
   usage: UsageDock,
   changes: ChangesPanel,
   // Retired (dock.ts RETIRED): restores from a saved layout, then is removed.

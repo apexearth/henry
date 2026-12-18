@@ -2,7 +2,7 @@
 // mirrors that daemon's sessions (tagged `peer`) and relays PTY traffic and requests for
 // the windows attached here. When the link drops, its sessions leave the rail until it is
 // back; nothing about them is persisted here, the peer's own DB has all of it.
-import type { Attention, Flag, Note, RepoState, ServerMessage, Session, StateSnapshot, Topic, Usage } from "@henry/shared";
+import type { Attention, Flag, RepoState, ServerMessage, Session, StateSnapshot, Topic, Usage } from "@henry/shared";
 import { FED_VERSION, Handshake, fingerprint, isHello, proofsEqual, signTranscript, verifyTranscript, type Channel, type Derived, type IdentityKeys } from "./fed-crypto";
 import type { FedRequest, FedResponse, PeerRecord } from "./federation";
 
@@ -21,10 +21,6 @@ export interface LinkDeps {
   publishSession(sessionId: string, msg: ServerMessage): void;
   /** The merged snapshot windows expect (server.buildState). */
   buildState(): StateSnapshot;
-  /** Notes the peer holds; every machine keeps the same list (notes.ts). */
-  mergeNotes(notes: unknown): void;
-  /** Every note here, removed ones too: what the peer is sent when the link comes up. */
-  localNotes(): Note[];
 }
 
 export interface LinkIdentity {
@@ -178,9 +174,6 @@ export class PeerLink {
     h.ws.onerror = () => h.ws.close();
     this.setStatus("connected");
     this.on.onConnected();
-    // Its notes arrive with its state; ours go the other way, which a link that only one side
-    // dials is the sole way to send.
-    this.send({ type: "notes:merge", notes: this.deps.localNotes() });
     console.log(`[fed] connected to ${this.rec.name} at ${this.url}`);
   }
 
@@ -255,8 +248,6 @@ export class PeerLink {
         // A peer from before asks existed sends none; treat that as "nothing to show".
         this.attention = (m.attention ?? []).map((a) => this.tagAsk(a));
         this.usage = m.usage;
-        // Merged into our own list, which windows get from us like any other change.
-        if (m.notes) this.deps.mergeNotes(m.notes);
         // A peer from before topics sends none.
         this.topics = this.tagTopics(m.topics ?? []);
         this.deps.toWindows({ type: "state", ...this.deps.buildState() });
@@ -313,9 +304,6 @@ export class PeerLink {
         this.topics = this.tagTopics(m.topics);
         // A window replaces its whole list, so it gets every machine's.
         this.deps.toWindows({ type: "topics:update", topics: this.deps.buildState().topics ?? [] });
-        return;
-      case "notes:update":
-        this.deps.mergeNotes(m.notes);
         return;
       case "notify":
         this.deps.toWindows({ type: "notify", notice: { ...m.notice, peer: this.rec.name } });

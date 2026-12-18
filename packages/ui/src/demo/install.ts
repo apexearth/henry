@@ -100,18 +100,6 @@ class DemoSocket {
         this.push({ type: "session:update", session: { ...s } });
         return;
       }
-      case "note:answer":
-      case "note:defer":
-      case "note:remove": {
-        const n = world.notes.find((x) => x.id === m.id);
-        if (!n) return;
-        if (m.type === "note:answer") Object.assign(n, { answer: m.text.trim(), deleted: true });
-        else if (m.type === "note:defer") n.queuedAt = Date.now();
-        else n.deleted = m.removed || undefined;
-        n.updatedAt = Date.now();
-        this.push({ type: "notes:update", notes: [{ ...n }] });
-        return;
-      }
       case "state:request":
         this.push({ type: "state", ...world.state });
         return;

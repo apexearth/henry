@@ -56,11 +56,9 @@ tab, so drag to split, stack or float, and "reset layout" puts back the picture 
     <td>Flags: a commit straight onto <code>main</code>, with the rule and the command behind it. The red chip is a session asking for you by name.</td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/notes.webp"><img src="docs/screenshots/notes.webp" alt="The Needs you tab: questions sessions are waiting on, with options to click, and reminders, for the topic in view"></a></td>
     <td><a href="docs/screenshots/diff.webp"><img src="docs/screenshots/diff.webp" alt="A repo's diff against the session's baseline, opened from the files tree"></a></td>
   </tr>
   <tr>
-    <td>Notes: what to keep in mind while you switch sessions, the same on every paired machine.</td>
     <td>The diff of everything a session did to a repo since it started, from the files tree.</td>
   </tr>
 </table>
@@ -249,7 +247,7 @@ That is all of it. Sessions cannot otherwise type into each other or change Henr
 
 `~/.henry/config.json`, edited in Settings (⌘,) or by hand, hot-reloaded either way. The
 keys worth knowing: `reposRoot`, `retentionDays` (30), `overseer` (the model backend
-Henry asks for voice, notes filling and PR cards), `mcp`, `federation`, `phone`, `voice`, `rules`.
+Henry asks for voice and PR cards), `mcp`, `federation`, `phone`, `voice`, `rules`.
 `~/.henry` also holds the SQLite database, the sessiond details, the federation key and the
 phones that have access. `HENRY_HOME` and `HENRY_PORT` override both, which is how the tests
 stay off yours.

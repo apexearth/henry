@@ -48,5 +48,4 @@ unbounded input is trimmed at the door.
 - **The transcript tailer reads 1MB per pass** and comes back through the event loop.
   A cold start begins at byte 0 and transcripts reach tens of MB; one synchronous pass would
   stall hooks and the WS for the length of the file.
-- **No model call runs after every turn.** Notes cost no model call of Henry's: sessions write
-  them with `henry_ask`, and the reminder of what is open rides on prompts only while something is.
+- **No model call runs after every turn**, unless you switched on `voice.announce`.

@@ -1,7 +1,7 @@
 # The model backend
 
-What Henry asks on its own behalf: voice answers, spoken notices, PR summaries and "fill from
-sessions" (notes.md). `daemon/src/overseer.ts` holds it.
+What Henry asks on its own behalf: voice answers, spoken notices and PR summaries.
+`daemon/src/overseer.ts` holds it.
 
 - **It stays at the user's altitude.** Callers hand it event lines, flags, repo-level git state,
   prompts and replies. Never source code or diffs.
@@ -10,5 +10,5 @@ sessions" (notes.md). `daemon/src/overseer.ts` holds it.
   subscription, with every tool, hook, CLAUDE.md and MCP server off, in a neutral temp folder.
   `overseer.backend` picks; `auto` takes whichever works.
 - **Nothing calls it on a timer or after every turn.** Each call is something you asked for (a
-  question, a fill, a PR card) or something you switched on (`voice.announce`). Henry's cost
+  question, a PR card) or something you switched on (`voice.announce`). Henry's cost
   ceilings are in cost.md.

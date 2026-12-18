@@ -13,7 +13,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
-import type { ClientMessage, FederationStatus, HostUsage, Note, PeerStatus, ServerMessage, Session, StateSnapshot, Topic, Usage } from "@henry/shared";
+import type { ClientMessage, FederationStatus, HostUsage, PeerStatus, ServerMessage, Session, StateSnapshot, Topic, Usage } from "@henry/shared";
 import { config, henryDir, onConfigReload } from "./config";
 import { FED_VERSION, Handshake, fingerprint, isHello, newIdentity, newPairingCode, normalizeCode, proofsEqual, signTranscript, verifyTranscript, type Derived, type IdentityKeys } from "./fed-crypto";
 import { PeerLink, type FedState, type LinkDeps } from "./fed-peer";
@@ -516,12 +516,6 @@ export function fanout(msg: ServerMessage): void {
   if (msg.type === "peers:update" || msg.type === "ui:build") return;
   const out = msg.type === "state" ? ({ type: "state", ...deps.localState() } as ServerMessage) : msg;
   for (const c of inbound) if (c.open) c.send(out);
-}
-
-/** Notes that changed here, to the peers this daemon dialed. Peers that dialed us get them from
- * `fanout` as a notes:update; a pair that dials both ways gets them twice, which changes nothing. */
-export function pushNotes(notes: Note[]): void {
-  for (const l of connectedLinks()) l.send({ type: "notes:merge", notes });
 }
 
 /** PTY traffic for one local session to the peers attached to it. */

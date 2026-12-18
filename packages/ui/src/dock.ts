@@ -8,21 +8,20 @@ import { themeDocument } from "./theme";
 import { focusPopout, isPoppedOut, popOut, watchPopouts } from "./popout";
 import { getState } from "./ws";
 
-export type ToolId = "sessions" | "files" | "history" | "flags" | "notes" | "usage" | "changes";
+export type ToolId = "sessions" | "files" | "history" | "flags" | "usage" | "changes";
 export const TOOLS: { id: ToolId; title: string }[] = [
   { id: "sessions", title: "Sessions" },
   { id: "files", title: "Files" },
   { id: "history", title: "History" },
   { id: "flags", title: "Flags" },
-  { id: "notes", title: "Notes" },
   { id: "usage", title: "Usage" },
   { id: "changes", title: "Changes" },
 ];
 /** Panes of their own under the tool tabs rather than more tabs. */
 const STACKED: ToolId[] = ["changes"];
-/** A pane that is gone from the dock (voice moved into the status strip). Its component stays
- *  registered as nothing so a saved layout naming it still restores; the pane is then removed. */
-const RETIRED = ["voice"];
+/** Panes that are gone from the dock (voice moved into the status strip). loadLayout takes them
+ *  out of a saved layout before it is restored. */
+const RETIRED = ["voice", "playbook", "notes"];
 
 // v3 put the usage gauges in the status strip and made Usage a tab again; v4 added a Voice pane
 // under the tools; v5 the Changes pane, and voice has since left for the status strip. An older
@@ -86,8 +85,6 @@ export function loadLayout(): SerializedDockview | null {
     if (left) delete left.tabComponent;
     // The Repos tab became the Files tool. Renamed in place, so the tab keeps its slot.
     renamePanel(saved, "repos", "files");
-    // The Playbook tab became Notes, in the same slot.
-    renamePanel(saved, "playbook", "notes");
     for (const id of RETIRED) dropPanel(saved, id);
     // Only peeks pop out, and peeks don't come back; restoring one would open an empty window.
     delete saved.popoutGroups;

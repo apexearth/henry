@@ -48,7 +48,7 @@ strip, records and plays.
   restarting, whisper timing out); a dictated clip that still fails is kept in memory and the
   strip shows "retry" until it lands or the page reloads.
 - **Its own system prompt, and the shared backend.** Voice takes the per-session description
-  (`sessionDetail`: flags, repos), your notes (notes.md) and the backend (`askBackend`) from
+  (`sessionDetail`: flags, repos) and the backend (`askBackend`) from
   `overseer.ts`, and brings its own output contract: a few sentences, no markup, no file paths
   spoken aloud, answer first.
 - **Voice sees every machine, and each machine describes itself.** A link mirrors a peer's
@@ -220,8 +220,8 @@ strip, records and plays.
   answer" are the questions a voice is for, and an event summary cannot answer either — a
   summary of a turn is not the turn. That text carries code, paths and diffs, so voice is no
   longer blindfolded and its prompt says so, with the standing instruction to *describe* code
-  rather than read symbols and paths aloud, which is useless in speech. Coordinators and notes
-  filling keep the blindfold: what they write lasts, where the temptation to guess at
+  rather than read symbols and paths aloud, which is useless in speech. Coordinators
+  keep the blindfold: what they write lasts, where the temptation to guess at
   implementation detail is the thing that rule protects against. Only the session at the top of
   the activity order, across every machine, gets a tail — it is the most expensive thing in the
   context by an order of magnitude, and "the last response" almost always means the one in
