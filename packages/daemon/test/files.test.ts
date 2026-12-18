@@ -192,3 +192,18 @@ describe("serveRaw", () => {
     expect(files.serveRaw(url(pics)).status).toBe(404);
   });
 });
+
+describe("serveBytes", () => {
+  test("a slice comes with the whole file's size; a slice or a whole read past its cap is refused", async () => {
+    const path = join(tmp, "slices.bin");
+    writeFileSync(path, Buffer.from("0123456789"));
+    const r = files.serveBytes(path, 4, { offset: 3, length: 4 });
+    expect(r.headers.get("x-henry-size")).toBe("10");
+    expect(await r.text()).toBe("3456");
+    expect(await files.serveBytes(path, 4, { offset: 8, length: 4 }).text()).toBe("89");
+    expect(files.serveBytes(path, 4, { offset: 0, length: 5 }).status).toBe(413);
+    expect(files.serveBytes(path, 4, { offset: -1, length: 2 }).status).toBe(400);
+    expect(files.serveBytes(path, 4).status).toBe(413);
+    expect(files.serveBytes(path).headers.get("x-henry-size")).toBeNull();
+  });
+});

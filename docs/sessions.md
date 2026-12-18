@@ -81,6 +81,14 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   reads as prompt history, so in a Claude session on an untracked alternate screen the wheel
   sends PageUp/PageDown instead, one per third of a screen of travel. Ctrl+End jumps back to
   the bottom. Shells on an alternate screen (less, vim) keep the arrows.
+- **Focus reports go out only on a change.** xterm reports focus each time a program sets
+  focus reporting (`CSI ?1004h`), even when it is already on, and a backgrounded Claude sets it
+  again, with a full repaint, on every report it reads. The terminal drops a report that
+  repeats the last one sent; turning the mode off forgets it.
+- **A full redraw is painted whole.** Claude Code clears the screen and repaints everything
+  when its live part is taller than the terminal, on every keystroke, and the clear arrives
+  apart from the repaint. Output from `CSI 2J` is held until the stream is quiet for 12 ms (60 ms
+  at most) and written in one piece, so xterm never paints the empty screen between.
 - **Sessions outlive the daemon, terminal included.** After a daemon restart the
   sessions sessiond still holds are running in the rail with their scrollback. An exited
   Claude session has a ↻ button that opens a new tab with `claude --resume <id>`.

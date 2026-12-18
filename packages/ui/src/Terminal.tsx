@@ -124,6 +124,10 @@ function softenCellBackgrounds(webgl: WebglAddon) {
  * Dark shades keep xterm's own dim. Patched on the atlas's prototype, once; a theme change
  * rebuilds the atlas, so the flip takes on the next paint. */
 const DIM_TOWARD_BG = 0.3;
+/** A full-screen redraw arrives within a few ms of its clear; the cap bounds what a stream that
+ *  never pauses could hold back. */
+const CLEAR_QUIET_MS = 12;
+const CLEAR_HOLD_MAX_MS = 60;
 let dimmed = false;
 type Atlas = { _getForegroundColor(...a: unknown[]): { css: string; rgba: number } };
 function softenDim(webgl: WebglAddon): boolean {
@@ -320,11 +324,24 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
       } catch {}
       return true;
     });
+    // xterm reports focus on every CSI ?1004h, even when the mode is already on. A backgrounded
+    // Claude sets it again, with a full repaint, on every focus report it reads, so the two fed
+    // each other at ~20 Hz and the screen flickered. Send a report only when it
+    // differs from the last one; turning the mode off forgets the last one.
+    let lastFocus: string | null = null;
+    t.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (params.includes(1004)) lastFocus = null;
+      return false;
+    });
     t.onData((data) => {
       // Scrollback replay re-parses old device queries (DA, DSR, OSC colour asks) and xterm
       // answers each one again; the app that asked is long gone, so the reply would land in
       // the shell as typed text ("1;2c"). Drop reports while replaying, keep keystrokes.
       if (replaying.current && REPORT_RE.test(data)) return;
+      if (data === "\x1b[I" || data === "\x1b[O") {
+        if (data === lastFocus) return;
+        lastFocus = data;
+      }
       send({ type: "pty:input", sessionId, data });
     });
     // ⌘-click belongs to Henry (the link provider below). While an app has mouse tracking on,
@@ -584,15 +601,47 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
     const t = term.current;
     if (!t || !connectionId) return;
     t.reset();
+    // Claude Code redraws the whole screen when its live part is taller than the terminal (a
+    // turn with shells still running, a long task list): a clear, then the repaint, which reach
+    // here as separate messages, so xterm could paint the empty screen between them on every
+    // keystroke. Output from a full clear is held until the burst goes quiet and written at once.
+    let held: string[] | null = null;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      clearTimeout(quiet);
+      clearTimeout(cap);
+      if (held) t.write(held.join(""));
+      held = null;
+    };
+    const out = (data: string) => {
+      if (held) {
+        held.push(data);
+        clearTimeout(quiet);
+        quiet = setTimeout(flush, CLEAR_QUIET_MS);
+        return;
+      }
+      const at = data.indexOf("\x1b[2J");
+      if (at < 0) return t.write(data);
+      if (at > 0) t.write(data.slice(0, at));
+      held = [data.slice(at)];
+      quiet = setTimeout(flush, CLEAR_QUIET_MS);
+      cap = setTimeout(flush, CLEAR_HOLD_MAX_MS);
+    };
     const unsub = subscribePty(sessionId, (m) => {
-      if (m.type === "pty:exit") t.write(`\r\n\x1b[90m[henry] process exited with code ${m.exitCode}\x1b[0m\r\n`);
-      else if (m.type === "pty:scrollback") {
+      if (m.type === "pty:exit") {
+        flush();
+        t.write(`\r\n\x1b[90m[henry] process exited with code ${m.exitCode}\x1b[0m\r\n`);
+      } else if (m.type === "pty:scrollback") {
+        flush();
         replaying.current = true;
         t.write(m.data, () => (replaying.current = false));
-      } else t.write(m.data);
+      } else out(m.data);
     });
     send({ type: "attach", sessionId });
     return () => {
+      clearTimeout(quiet);
+      clearTimeout(cap);
       unsub();
       send({ type: "detach", sessionId });
     };

@@ -59,8 +59,7 @@ function bytesUrl(path: string, at: At): string {
   return `/api/file/bytes?${q}`;
 }
 
-/** The most of a page the srcdoc frame fetches: what a relayed `/api/file/bytes` carries
- *  (daemon files.ts RELAYED_BYTES_CAP). */
+/** The most of a page the srcdoc frame fetches. */
 const PAGE_BYTES_CAP = 10 * 1024 * 1024;
 
 const BESIDE_TYPES: Record<string, string> = {

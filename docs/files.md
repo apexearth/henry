@@ -118,7 +118,7 @@ audio as data: URLs, stylesheets and scripts inline, 60 MB in all. A report on t
 photos sit in `../photos/` shows them on the PC. Links to other pages, and anything a script or
 a stylesheet loads by itself, do not follow. A page over the 1 MB a peek carries (charts inlined
 as data: URLs) still runs: `/raw` serves it whole, and the `srcdoc` frame fetches the whole file
-first. Past the 10 MB a relay carries it is shown as source, since half a page would run half a
+first. Past 10 MB it is shown as source, since half a page would run half a
 script.
 
 **A PDF is drawn by pdf.js in a sandboxed frame, after you ask.** A file whose bytes start
@@ -138,7 +138,7 @@ as for any file; the frame searches that text (smart case, a line break counts a
 and marks the matches with the CSS highlight API, and Henry only shows the count. Keys pressed
 inside the frame never reach Henry, so the frame passes on ⌘F, ⌘K and Esc. Unlike HTML, the
 bytes are read by Henry's page, not the frame's, so a PDF shows on the phone and for a relayed
-session too (up to 10 MB from a peer, `federation.md`).
+session too (from a peer in slices, `federation.md`).
 
 **An STL is a 3D view.** A file named `.stl`, binary or ASCII, opens as a part you can turn
 (`ui/Model.tsx`, three.js, a chunk loaded only when one is shown): drag turns, right-drag
@@ -183,6 +183,8 @@ repo the session has not named a path in for 8 hours, or that you hid from it (t
 right-click menu), is **earlier**: folded under an "n earlier repos" row at the bottom, back
 on its own once the session works there again. The cwd's repo never is. A checkout gone from
 disk (a removed worktree) is dropped from the session for good.
+A session whose cwd is in no repo gets its folder as the first root instead, read as a plain
+tree (`/api/fs/tree`), unless that folder is a home folder or a drive, whose tree is the disk.
 Under each root, `GET /api/repo/files` (`git ls-files`, .gitignore for free) is nested into a
 tree client-side (`ui/tree.ts`), with single-child directory chains collapsed onto one row —
 `packages/ui/src` as one line is the difference between a readable tree and eight rows of

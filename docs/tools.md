@@ -64,7 +64,7 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   relative to the caller's working directory (a folder, or a trailing slash, keeps the name;
   default: the name, in the working directory), and an existing file is kept unless `overwrite`.
   Pull, never push: the other machine is only read, through the peer read a paired machine
-  already has (`GET /api/file/bytes`, 10 MB), and the write is made here for the session that
+  already has (`GET /api/file/bytes`, in slices, up to 1 GB), and the write is made here for the session that
   asked. A session that wants another to have a file says where it is.
 - **`henry_sessions(filter?)` and `henry_message(to, text)`** let sessions work together
   without the user carrying every line (`daemon/src/messages.ts`). The first lists every running

@@ -6,6 +6,11 @@ import type { Attention, Flag, Note, RepoState, ServerMessage, Session, StateSna
 import { FED_VERSION, Handshake, fingerprint, isHello, proofsEqual, signTranscript, verifyTranscript, type Channel, type Derived, type IdentityKeys } from "./fed-crypto";
 import type { FedRequest, FedResponse, PeerRecord } from "./federation";
 
+/** A slice of a file read from a peer: base64 of it, in JSON, fits one 16 MB link frame. */
+export const RELAYED_SLICE_BYTES = 8 * 1024 * 1024;
+/** The most a file read in slices may come to: memory in the window that shows it, not the link. */
+export const RELAYED_FILE_CAP = 1024 * 1024 * 1024;
+
 /** What one daemon shows another: its own state minus config and window concerns. */
 export type FedState = Omit<StateSnapshot, "config" | "uiBuild" | "peers" | "host" | "firstRun">;
 
@@ -377,9 +382,44 @@ export class PeerLink {
         return;
       }
       const id = crypto.randomUUID();
-      this.httpWaiters.set(id, (r) => resolve(new Response(r.bytes !== undefined ? Buffer.from(r.bytes, "base64") : r.body, { status: r.status, headers: { "content-type": r.contentType } })));
+      this.httpWaiters.set(id, (r) => {
+        const headers: Record<string, string> = { "content-type": r.contentType };
+        if (r.size !== undefined) headers["x-henry-size"] = String(r.size);
+        resolve(new Response(r.bytes !== undefined ? Buffer.from(r.bytes, "base64") : r.body, { status: r.status, headers }));
+      });
       if (typeof body === "object") this.send({ type: "http", id, method, path, bytes: Buffer.from(body.bytes).toString("base64"), contentType: body.contentType });
       else this.send({ type: "http", id, method, path, body });
     });
+  }
+
+  /** A file's bytes from the peer, of any size up to RELAYED_FILE_CAP: asked for a slice at a
+   * time, since a whole file has to fit one frame, and handed on as one body while the rest
+   * comes. A peer too old to slice ignores the ask and answers whole, up to its own cap. */
+  async bytes(path: string): Promise<Response> {
+    const at = (offset: number) => this.http("GET", `/api/file/bytes?${new URLSearchParams({ path, offset: String(offset), length: String(RELAYED_SLICE_BYTES) })}`);
+    const first = await at(0);
+    const total = Number(first.headers.get("x-henry-size"));
+    if (!first.ok || !first.headers.has("x-henry-size") || !Number.isSafeInteger(total)) return first;
+    if (total > RELAYED_FILE_CAP) return Response.json({ error: `${total} bytes, over the ${RELAYED_FILE_CAP} a relayed file carries` }, { status: 413 });
+    const head = new Uint8Array(await first.arrayBuffer());
+    const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+    if (head.length >= total) return new Response(head, { headers });
+    let offset = head.length;
+    const name = this.rec.name;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(head),
+        pull: async (c) => {
+          const r = await at(offset);
+          const next = r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined;
+          // A file that shrank or vanished mid-read would otherwise ask for the same slice forever.
+          if (!next?.length) return c.error(new Error(`${name}: ${r.status} reading ${path} at byte ${offset}`));
+          offset += next.length;
+          c.enqueue(next);
+          if (offset >= total) c.close();
+        },
+      }),
+      { headers },
+    );
   }
 }

@@ -30,7 +30,7 @@ const real: Deps = {
   machines: () => federation.connectedLinks().map((l) => l.rec.name),
   peerSessions: () => federation.peerSessions(),
   local: (id) => sessions.get(id),
-  read: (machine, path) => federation.linkNamed(machine)?.http("GET", `/api/file/bytes?path=${encodeURIComponent(path)}`),
+  read: (machine, path) => federation.linkNamed(machine)?.bytes(path),
 };
 let deps = real;
 
@@ -43,7 +43,7 @@ export const offered = (): boolean => deps.paired();
 export const fetchTool: ToolDef = {
   name: "henry_fetch_file",
   description:
-    "Copy a file from another machine paired with this one onto this one, up to 10 MB: something a session there wrote, for you to read or build on. Name the machine, or a session there (its title or id) to read a relative path from its working directory. Ask that session or your topic's coordinator for the path if you do not have it.",
+    "Copy a file from another machine paired with this one onto this one, up to 1 GB: something a session there wrote, for you to read or build on. Name the machine, or a session there (its title or id) to read a relative path from its working directory. Ask that session or your topic's coordinator for the path if you do not have it.",
   inputSchema: {
     type: "object",
     properties: {

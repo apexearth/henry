@@ -38,8 +38,11 @@ until it is back. Two machines that both listen dial each other, so each window 
   repos there, and send a session an image (`/api/attach`, carried as base64 because a relayed
   body is otherwise JSON text), exactly what a window can. One of its sessions may also message
   one here (`/api/message`, [tools.md](tools.md)): the link stamps the request with the peer's
-  name, which is how the recipient is told what machine it came from. An answer that is neither JSON nor text (a 3D model's or PDF's bytes, read
-  whole, up to 10 MB so its base64 fits one 16 MB frame) comes back as base64 the same way.
+  name, which is how the recipient is told what machine it came from. An answer that is neither JSON nor text comes back as base64 the same way. A
+  file's bytes (a 3D model, a PDF) are read in 8 MB slices, since base64 of a slice has to fit
+  one 16 MB frame: the first answer carries the file's size, and the asking daemon streams the
+  rest to its window a slice at a time, up to 1 GB. A peer too old to slice answers whole, up to
+  10 MB.
   That read is also how a session here copies a file from a paired machine (`henry_fetch_file`,
   tools.md): the bytes come over as a read, and the write is made here.
   Pause or forget a peer from the remotes menu

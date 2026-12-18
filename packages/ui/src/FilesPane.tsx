@@ -23,6 +23,8 @@ import { ancestorsOf, buildTree, type TreeNode } from "./tree";
 import { getState, onFilesChanged, useStore } from "./ws";
 
 const MAX_ROWS = 2000;
+/** A filesystem root, a drive, or a home folder (macOS, Linux, Windows), trailing slash or not. */
+const WHOLE_DISK_RE = /^(\/|[A-Za-z]:[\\/]?|\/(Users|home)\/[^/]+\/?|\/root\/?|[A-Za-z]:[\\/]Users[\\/][^\\/]+[\\/]?)$/;
 const MIN_TEXT_QUERY = 2;
 const TEXT_DEBOUNCE_MS = 150;
 /** Up to this many hits, every matching file shows its lines; past it they start folded. */
@@ -190,6 +192,7 @@ export function FilesPane() {
   const config = useStore((s) => s.config);
   const sf = useSessionFiles(activeId);
   const peer = useMemo(() => sessions.find((s) => s.id === activeId)?.peer, [sessions, activeId]);
+  const cwd = useMemo(() => sessions.find((s) => s.id === activeId)?.cwd, [sessions, activeId]);
 
   const [text, setText] = useState(!!pending?.text);
   const [query, setQuery] = useState(pending?.text ?? "");
@@ -252,6 +255,13 @@ export function FilesPane() {
       seen.add(r.path);
       (r.earlier ? later : out).push({ path: r.path, name: r.name, pinned: false, earlier: r.earlier, here: r.here });
     }
+    // A session in a folder that is no repo still gets its folder, read as a plain tree, or
+    // what it made there is nowhere to be seen. Not a home folder or a drive: that tree is
+    // the whole disk, and listing it keeps the daemon watching all of it.
+    if (sf && cwd && !sf.repos.some((r) => r.here) && !seen.has(cwd) && !WHOLE_DISK_RE.test(cwd)) {
+      seen.add(cwd);
+      out.unshift({ path: cwd, name: baseName(cwd), pinned: false, here: true });
+    }
     // While that first answer is in flight, the store knows them too.
     if (!sf) {
       for (const r of (sessionRepos ?? []) as RepoState[]) {
@@ -266,7 +276,7 @@ export function FilesPane() {
       out.push({ path: p, name: baseName(p), pinned: true });
     }
     return { roots: showEarlier ? [...out, ...later] : out, earlierCount: later.length };
-  }, [sf, sessionRepos, config, showEarlier]);
+  }, [sf, sessionRepos, config, showEarlier, cwd]);
 
   /** The git watcher's card for each root that is a repo of this session, by path. */
   const cards = useMemo(() => new Map(((sessionRepos ?? []) as RepoState[]).map((r) => [r.path, r] as const)), [sessionRepos]);

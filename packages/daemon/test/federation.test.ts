@@ -451,18 +451,17 @@ describe("two daemons", () => {
     expect(notImage.status).toBe(415);
   }, 30000);
 
-  test("a peer's model file crosses the link as bytes, up to the relay cap", async () => {
-    const model = new Uint8Array(9 * 1024 * 1024).map((_, i) => (i * 13) & 255);
+  test("a peer's model file crosses the link in slices, past what one frame holds", async () => {
+    const model = new Uint8Array(20 * 1024 * 1024 + 123).map((_, i) => (i * 13) & 255);
     const path = join(beta.home, "part.stl");
     writeFileSync(path, model);
     const res = await fetch(`${alpha.base}/api/file/bytes?peer=beta&path=${encodeURIComponent(path)}`);
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(model);
-    writeFileSync(path, new Uint8Array(11 * 1024 * 1024));
-    expect((await fetch(`${alpha.base}/api/file/bytes?peer=beta&path=${encodeURIComponent(path)}`)).status).toBe(413);
-    // Read here, the same file has no cap.
-    expect((await fetch(`${beta.base}/api/file/bytes?path=${encodeURIComponent(path)}`)).status).toBe(200);
-  }, 30000);
+    // A small file is one slice.
+    writeFileSync(path, model.subarray(0, 1000));
+    expect(new Uint8Array(await (await fetch(`${alpha.base}/api/file/bytes?peer=beta&path=${encodeURIComponent(path)}`)).arrayBuffer())).toEqual(model.subarray(0, 1000));
+  }, 60000);
 
   test("a session fetches a file from a paired machine onto its own: the other one is only read", async () => {
     const mcp = async (method: string, params: Record<string, unknown> = {}) =>

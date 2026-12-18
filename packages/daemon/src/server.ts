@@ -14,7 +14,7 @@ import * as diag from "./diag";
 import * as engagement from "./engagement";
 import * as federation from "./federation";
 import type { Client } from "./federation";
-import type { FedState, PeerLink } from "./fed-peer";
+import { RELAYED_SLICE_BYTES, type FedState, type PeerLink } from "./fed-peer";
 import * as git from "./git";
 import * as github from "./github";
 import * as files from "./files";
@@ -741,6 +741,7 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
       const link = federation.linkNamed(peerName);
       if (!link) return json({ error: `${peerName} is not a connected peer` }, 502);
       url.searchParams.delete("peer");
+      if (pathname === "/api/file/bytes" && req.method === "GET") return link.bytes(url.searchParams.get("path") ?? "");
       return link.http(req.method, url.pathname + url.search, req.method === "GET" ? undefined : await req.text());
     }
   }
@@ -959,7 +960,12 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
         const idx = files.readDirIndex(url.searchParams.get("path") ?? "");
         return idx ? json(idx) : json({ error: "not a directory" }, 404);
       }
-      if (pathname === "/api/file/bytes") return files.serveBytes(url.searchParams.get("path") ?? "", fromPeer ? files.RELAYED_BYTES_CAP : undefined);
+      if (pathname === "/api/file/bytes") {
+        const offset = url.searchParams.get("offset");
+        const length = url.searchParams.get("length");
+        const slice = offset !== null && length !== null ? { offset: Number(offset), length: Number(length) } : undefined;
+        return files.serveBytes(url.searchParams.get("path") ?? "", fromPeer ? (slice ? RELAYED_SLICE_BYTES : files.RELAYED_BYTES_CAP) : undefined, slice);
+      }
       if (pathname === "/api/file/diff") {
         const d = await git.fileDiff(url.searchParams.get("path") ?? "");
         return d ? json(d) : json({ error: "not in a repo" }, 404);

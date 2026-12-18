@@ -16,7 +16,9 @@ const CAP_BYTES = 1024 * 1024;
  * the smaller one (server.ts passes it). */
 export const IMAGE_CAP_BYTES = 8 * 1024 * 1024;
 export const RELAYED_IMAGE_CAP_BYTES = 2 * 1024 * 1024;
-/** A model or PDF read whole for a paired machine: base64 of it must fit one 16 MB frame. */
+/** A model or PDF read whole for a paired machine: base64 of it must fit one 16 MB frame. A
+ * machine that asks for slices (`offset` and `length`, fed-peer.ts) gets them up to
+ * RELAYED_SLICE_BYTES each, so a file of any size crosses; a whole read is for older Henrys. */
 export const RELAYED_BYTES_CAP = 10 * 1024 * 1024;
 
 /** The picture formats a browser draws, told apart by their first bytes rather than their
@@ -84,14 +86,22 @@ export function readPeek(raw: string, cwd?: string, imageCap = IMAGE_CAP_BYTES):
 
 /** A file's bytes, for a 3D view or a PDF that is parsed in Henry's page (`GET /api/file/bytes`).
  * Unlike `/raw` it is an /api/* answer, so it relays to a peer and the phone's cookie covers it. */
-export function serveBytes(raw: string, cap?: number): Response {
+export function serveBytes(raw: string, cap?: number, slice?: { offset: number; length: number }): Response {
   // `~/…` too: a paired machine asking for a file here cannot know this machine's home.
   const full = expandHome(raw.trim());
   const path = isAbsolute(full) ? full : "";
   const st = path ? statSync(path, { throwIfNoEntry: false }) : undefined;
   if (!st?.isFile()) return Response.json({ error: "not found" }, { status: 404 });
+  const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+  if (slice) {
+    const { offset, length } = slice;
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 1) return Response.json({ error: "offset and length must be whole numbers" }, { status: 400 });
+    if (cap !== undefined && length > cap) return Response.json({ error: `a slice is at most ${cap} bytes` }, { status: 413 });
+    // The whole file's size rides along, so the asker knows how many slices to ask for.
+    return new Response(Bun.file(path).slice(offset, Math.min(offset + length, st.size)), { headers: { ...headers, "x-henry-size": String(st.size) } });
+  }
   if (cap !== undefined && st.size > cap) return Response.json({ error: `${st.size} bytes, over the ${cap} a relayed file carries` }, { status: 413 });
-  return new Response(Bun.file(path), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+  return new Response(Bun.file(path), { headers });
 }
 
 export type WriteResult = { peek: FilePeek } | { error: string; status: number };

@@ -51,8 +51,9 @@ interface Store {
 /** An http body is JSON text, or `bytes` (base64) with its own type: an image sent to a session. */
 export type FedRequest = ClientMessage | { type: "http"; id: string; method: string; path: string; body?: string; bytes?: string; contentType?: string };
 /** Frames a listener sends after the handshake. */
-/** A JSON or text answer is `body`; anything else (a file's bytes) is `bytes`, base64. */
-export type FedResponse = ServerMessage | { type: "http:res"; id: string; status: number; contentType: string; body: string; bytes?: string };
+/** A JSON or text answer is `body`; anything else (a file's bytes) is `bytes`, base64. `size` is a
+ * slice's whole file, from `/api/file/bytes?offset=&length=`. */
+export type FedResponse = ServerMessage | { type: "http:res"; id: string; status: number; contentType: string; body: string; bytes?: string; size?: number };
 
 export interface Deps extends LinkDeps {
   handleMessage(client: Client, msg: ClientMessage): Promise<void>;
@@ -380,6 +381,7 @@ class Inbound implements Client {
     let contentType = "text/plain";
     let body = "proxy failed";
     let bytes: string | undefined;
+    let size: number | undefined;
     try {
       if (!msg.path.startsWith("/api/")) throw new Error("only /api/* is served to peers");
       // Who is asking, for the routes that name it (/api/message): set here, never by the peer.
@@ -399,11 +401,13 @@ class Inbound implements Client {
       else {
         body = "";
         bytes = Buffer.from(await res.arrayBuffer()).toString("base64");
+        const whole = res.headers.get("x-henry-size");
+        if (whole !== null) size = Number(whole);
       }
     } catch (e) {
       body = (e as Error).message;
     }
-    this.send({ type: "http:res", id: msg.id, status, contentType, body, bytes });
+    this.send({ type: "http:res", id: msg.id, status, contentType, body, bytes, size });
   }
 
   closed(): void {
