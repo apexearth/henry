@@ -5,7 +5,7 @@
 //
 // One API message is written as several JSONL lines (one per content block, same
 // message.id, identical usage), so usage is counted once per message id.
-import { closeSync, existsSync, openSync, readSync, statSync, watch, type FSWatcher } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { HenryEvent, Session, SessionUsage, Usage } from "@henry/shared";
@@ -50,8 +50,16 @@ export function projectSlug(cwd: string): string {
   return cwd.replace(/[/\\:.]/g, "-");
 }
 
+/** Claude Code names the project by the directory itself, so a cwd reached through a symlink is resolved first. */
 export function transcriptPathFor(cwd: string, claudeSessionId: string): string {
-  return join(claudeConfigDir(), "projects", projectSlug(cwd), `${claudeSessionId}.jsonl`);
+  let real = cwd;
+  try {
+    real = realpathSync.native(cwd);
+  } catch {
+    // Gone: its transcript may still be there, under the name it had.
+  }
+  const at = (dir: string) => join(claudeConfigDir(), "projects", projectSlug(dir), `${claudeSessionId}.jsonl`);
+  return real !== cwd && !existsSync(at(real)) && existsSync(at(cwd)) ? at(cwd) : at(real);
 }
 
 interface Tail {
@@ -102,7 +110,8 @@ export function startTailing(session: Session, transcriptPath?: string): void {
   const path = transcriptPath || (claudeId ? transcriptPathFor(session.cwd, claudeId) : undefined);
   if (!path) return;
   const existing = tails.get(session.id);
-  if (existing?.path === path) return;
+  // A path worked out from the cwd never replaces the one Claude Code gave for the same conversation.
+  if (existing && (existing.path === path || (!transcriptPath && basename(existing.path) === `${claudeId}.jsonl`))) return;
   let base = zero();
   if (existing) {
     base = sum(existing.base, existing.totals);

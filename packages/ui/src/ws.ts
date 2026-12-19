@@ -1,18 +1,19 @@
 // WebSocket client + tiny store (useSyncExternalStore). PTY traffic bypasses React state:
 // Terminal components subscribe per session via subscribePty.
 import { useSyncExternalStore } from "react";
+import { isInactive } from "./inactive";
 import { baseName } from "./platform";
 import { soloSessionId } from "./popout";
 import { nameHue } from "./theme";
-import { isClaudeSession, type Attention, type ClientMessage, type Flag, type HenryConfig, type HenryEvent, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
+import { folderOf, folderPath, isClaudeSession, isInside, lineage, NO_FOLDERS, subfolders, type Attention, type ClientMessage, type Flag, type FolderTree, type HenryConfig, type HenryEvent, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
 
 export type PtyMessage = Extract<ServerMessage, { type: "pty:data" | "pty:scrollback" | "pty:exit" }>;
 
 /** How the rail buckets sessions within a machine: not at all, by working directory, by every
  * repo touched, by who owes whom a move (your move first, longest-unanswered at the top), or by
- * the topic you put them in. Machines are always split: this one first, then each paired peer
- * (buildGroups). */
-export type GroupBy = "none" | "cwd" | "repos" | "attention" | "topic";
+ * the topic you put them in. Machines are split first, this one then each paired peer
+ * (buildGroups), except under "folder": your folders hold sessions of any machine. */
+export type GroupBy = "none" | "folder" | "cwd" | "repos" | "attention" | "topic";
 
 export interface UiState {
   connected: boolean;
@@ -27,6 +28,8 @@ export interface UiState {
   attention: Attention[];
   /** Every connected machine's open topics (daemon/topics.ts), a peer's tagged `peer`. */
   topics: Topic[];
+  /** Your folders, kept by the daemon this window is attached to. */
+  folders: FolderTree;
   usage: Usage;
   config: HenryConfig | null;
   /** The daemon has no user-chosen reposRoot yet; the setup modal blocks until it does. */
@@ -48,11 +51,18 @@ export interface UiState {
   mailSeq: number;
   /** Rail: list exited sessions below the running ones (default: hidden). Persisted. */
   showClosed: boolean;
+  /** Rail: leave out running sessions nobody has touched for a day (inactive.ts). Persisted. */
+  hideInactive: boolean;
+  /** The time, to the minute: what `hideInactive` measures against, so a session can go quiet
+   * with nothing else happening. */
+  minute: number;
   /** Rail: grouping of the session list. Persisted. */
   groupBy: GroupBy;
   /** Rail: machines folded away, by name ("" for this one). Their header stays so they can be
    * unfolded; their rows leave the list and the ⌘1..9 order. Persisted. */
   hiddenMachines: string[];
+  /** Rail: folders folded shut, by id. Persisted. */
+  shutFolders: string[];
   /** Rail: sessions hidden by hand, by id. Nothing is killed; the rows just leave the list and
    * the ⌘1..9 order until "show all". Persisted, pruned to sessions that still exist. */
   hiddenSessions: string[];
@@ -71,6 +81,7 @@ let state: UiState = {
   flags: [],
   attention: [],
   topics: [],
+  folders: NO_FOLDERS,
   usage: { perSession: {}, updatedAt: 0 },
   config: null,
   firstRun: false,
@@ -81,9 +92,12 @@ let state: UiState = {
   talkSessionId: null,
   mailSeq: 0,
   showClosed: readShowClosed(),
+  hideInactive: readHideInactive(),
+  minute: Date.now(),
   groupBy: readGroupBy(),
-  hiddenMachines: readHiddenMachines(),
-  hiddenSessions: readHiddenSessions(),
+  hiddenMachines: readIds("henry.hiddenMachines"),
+  shutFolders: readIds("henry.shutFolders"),
+  hiddenSessions: readIds("henry.hiddenSessions"),
   events: [],
   diffs: {},
 };
@@ -96,27 +110,26 @@ function readShowClosed(): boolean {
   }
 }
 
+function readHideInactive(): boolean {
+  try {
+    return localStorage.getItem("henry.hideInactive") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function readGroupBy(): GroupBy {
   try {
     const v = localStorage.getItem("henry.groupBy");
-    return v === "cwd" || v === "repos" || v === "attention" || v === "topic" ? v : "none";
+    return v === "folder" || v === "cwd" || v === "repos" || v === "attention" || v === "topic" ? v : "none";
   } catch {
     return "none";
   }
 }
 
-function readHiddenMachines(): string[] {
+function readIds(key: string): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem("henry.hiddenMachines") ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function readHiddenSessions(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem("henry.hiddenSessions") ?? "[]") as unknown;
+    const v = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
@@ -160,6 +173,7 @@ function setState(patch: Partial<UiState>) {
   if (patch.activeSessionId !== undefined || patch.sessions) rememberActive(state.activeSessionId);
   for (const l of listeners) l();
 }
+setInterval(() => setState({ minute: Date.now() }), 60_000);
 export function getState() {
   return state;
 }
@@ -261,6 +275,7 @@ function handle(m: ServerMessage): void {
         flags: m.flags,
         attention: m.attention ?? [],
         topics: m.topics ?? [],
+        folders: m.folders ?? NO_FOLDERS,
         usage: m.usage,
         config: m.config,
         firstRun: m.firstRun,
@@ -312,6 +327,9 @@ function handle(m: ServerMessage): void {
     case "topics:update":
       setState({ topics: m.topics });
       return;
+    case "folders:update":
+      setState({ folders: m.folders });
+      return;
     case "usage:update":
       setState({ usage: m.usage });
       return;
@@ -337,15 +355,22 @@ function handle(m: ServerMessage): void {
  * The exited session you are looking at stays listed until you move on. ⌘1..9 and ⌘↑/↓ follow it. */
 const byTitle = new Intl.Collator(undefined, { sensitivity: "base", numeric: true }).compare;
 
+/** Inactive, and neither the session in view nor the one talk mode is on with. */
+const setAside = (x: Session, s: UiState): boolean =>
+  x.id !== s.activeSessionId && x.id !== s.talkSessionId && isInactive(x, s.attention.some((a) => a.sessionId === x.id), s.minute);
+
+/** Exited, but you filed it: under "by folder" it stays where you put it, to resume. */
+export const keepsPlace = (x: Session, s: UiState = state): boolean => s.groupBy === "folder" && x.status !== "running" && !!folderOf(s.folders, x.id);
+
 function baseOrder(s: UiState): Session[] {
   const shown = (x: Session) => !s.hiddenSessions.includes(x.id);
   // Alphabetical by title so a session is found by name; started-at breaks ties so two
   // untitled sessions in the same repo keep a fixed order.
   const running = s.sessions
-    .filter((x) => x.status === "running" && shown(x))
+    .filter((x) => x.status === "running" && shown(x) && !(s.hideInactive && setAside(x, s)))
     .sort((a, b) => byTitle(a.title, b.title) || a.createdAt - b.createdAt);
   const closed = s.sessions
-    .filter((x) => x.status !== "running" && (s.showClosed || x.id === s.activeSessionId) && shown(x))
+    .filter((x) => x.status !== "running" && (s.showClosed || x.id === s.activeSessionId || keepsPlace(x, s)) && shown(x))
     .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt));
   return [...running, ...closed];
 }
@@ -362,7 +387,12 @@ export interface RailGroup {
   peer?: string;
   /** Under "by topic": the topic this group is. */
   topicId?: string;
-  /** The machine is folded: one group carrying all its sessions so the header still counts
+  /** Under "by folder": the folder this group is (null for "unfiled"), how deep it sits, and how
+   * many sessions it holds at any depth. */
+  folderId?: string | null;
+  depth?: number;
+  count?: number;
+  /** The machine or folder is folded: one group carrying all its sessions so the header still counts
    * them, but the rail draws no rows and they are out of the ⌘1..9 order. */
   hidden?: boolean;
   sessions: Session[];
@@ -375,6 +405,7 @@ const NO_REPO = "\u0000no-repo";
  * Under "by topic" a session in a topic is listed on the topic's machine, with the rest of the
  * topic, wherever it runs; otherwise a remote's rows never mix with local ones. */
 function buildGroups(order: Session[], s: UiState): RailGroup[] {
+  if (s.groupBy === "folder") return folderGroups(order, s);
   const home = (x: Session) => {
     const t = s.groupBy === "topic" ? topicOf(x, s) : undefined;
     return t ? t.peer : x.peer;
@@ -465,8 +496,9 @@ export function topicOf(x: Session, s: UiState = state): Topic | undefined {
 }
 
 /** One group per open topic on this machine (`peer`), its coordinator first, empty ones included
- * so a topic whose coordinator exited can still be opened; then everything in no topic. Members
- * on other machines are already among `order` (buildGroups). */
+ * so a topic whose coordinator exited can still be opened, but not one whose members are all
+ * hidden; then everything in no topic. Members on other machines are already among `order`
+ * (buildGroups). */
 function topicGroups(order: Session[], s: UiState, peer: string | undefined): RailGroup[] {
   const groups = new Map<string, RailGroup>();
   const group = (t: Topic) => ({ key: "topic:" + t.id, label: t.name, title: t.brief || "no brief yet", hue: nameHue(t.name), topicId: t.id, sessions: [] as Session[] });
@@ -478,8 +510,30 @@ function topicGroups(order: Session[], s: UiState, peer: string | undefined): Ra
     else rest.push(x);
   }
   for (const g of groups.values()) g.sessions.sort((a, b) => Number(!!b.coordinator) - Number(!!a.coordinator));
-  const out = [...groups.values()].sort((a, b) => byTitle(a.label, b.label));
+  const tucked = new Set(s.sessions.filter((x) => hiddenByHand(x, s) || (s.hideInactive && setAside(x, s))).map((x) => x.topicId));
+  const out = [...groups.values()].filter((g) => g.sessions.length || !tucked.has(g.topicId)).sort((a, b) => byTitle(a.label, b.label));
   if (rest.length) out.push({ key: NO_TOPIC, label: "no topic", title: "sessions you have not put in a topic", sessions: rest });
+  return out;
+}
+
+/** Your folders as a flat list, each after the one it is in, its sessions in the order you put them;
+ * then everything in none. Empty folders are listed: they are places to put things. */
+function folderGroups(order: Session[], s: UiState): RailGroup[] {
+  const tree = s.folders;
+  const pos = (x: Session) => tree.filed[x.id]!.pos;
+  const filed = order.filter((x) => folderOf(tree, x.id)).sort((a, b) => pos(a) - pos(b));
+  const out: RailGroup[] = [];
+  const walk = (parentId: string | undefined, depth: number) => {
+    for (const f of subfolders(tree, parentId)) {
+      const all = filed.filter((x) => isInside(tree, tree.filed[x.id]!.folderId, f.id));
+      const hidden = s.shutFolders.includes(f.id);
+      out.push({ key: "folder:" + f.id, label: f.name, title: folderPath(tree, f), hue: nameHue(f.name), folderId: f.id, depth, count: all.length, hidden, sessions: hidden ? all : all.filter((x) => tree.filed[x.id]!.folderId === f.id) });
+      if (!hidden) walk(f.id, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  const rest = order.filter((x) => !folderOf(tree, x.id));
+  out.push({ key: "unfiled", label: "unfiled", title: "sessions in no folder; drop one here to take it out of its folder", folderId: null, depth: 0, count: rest.length, sessions: rest });
   return out;
 }
 
@@ -494,10 +548,14 @@ function railCache(s: UiState): { groups: RailGroup[]; flat: Session[]; rows: Ra
     c &&
     c.s.sessions === s.sessions &&
     c.s.showClosed === s.showClosed &&
+    c.s.hideInactive === s.hideInactive &&
+    (!s.hideInactive || (c.s.minute === s.minute && c.s.talkSessionId === s.talkSessionId)) &&
     c.s.activeSessionId === s.activeSessionId &&
     c.s.groupBy === s.groupBy &&
     c.s.hiddenMachines === s.hiddenMachines &&
     c.s.hiddenSessions === s.hiddenSessions &&
+    c.s.folders === s.folders &&
+    c.s.shutFolders === s.shutFolders &&
     c.s.repos === s.repos &&
     c.s.attention === s.attention &&
     c.s.topics === s.topics
@@ -550,11 +608,31 @@ export function toggleShowClosed(): void {
   setState({ showClosed });
 }
 
-/** How many sessions the hide buttons are keeping out of the list. An exited one only counts
- * where it would otherwise be listed, or the line would claim rows the closed toggle is
- * already holding back. */
+export function toggleHideInactive(): void {
+  const hideInactive = !state.hideInactive;
+  try {
+    localStorage.setItem("henry.hideInactive", hideInactive ? "1" : "0");
+  } catch {}
+  setState({ hideInactive, minute: Date.now() });
+}
+
+/** How many rows the inactive toggle hides, or would. One hidden by hand is counted there instead. */
+export function inactiveCount(s: UiState = state): number {
+  return s.sessions.filter((x) => !s.hiddenSessions.includes(x.id) && setAside(x, s)).length;
+}
+
+/** Kept out of the list by a hide button. An exited one only counts where it would otherwise be
+ * listed, or the "show all" line would claim rows the closed toggle is already holding back. */
+const hiddenByHand = (x: Session, s: UiState): boolean =>
+  s.hiddenSessions.includes(x.id) && (x.status === "running" || s.showClosed || keepsPlace(x, s));
+
 export function hiddenCount(s: UiState = state): number {
-  return s.sessions.filter((x) => s.hiddenSessions.includes(x.id) && (x.status === "running" || s.showClosed)).length;
+  return s.sessions.filter((x) => hiddenByHand(x, s)).length;
+}
+
+/** Exited sessions the closed toggle lists or hides: all but those a folder keeps in view. */
+export function closedCount(s: UiState = state): number {
+  return s.sessions.filter((x) => x.status !== "running" && !keepsPlace(x, s)).length;
 }
 
 /** Take one session, or a whole group's worth, out of the rail. Nothing is killed or
@@ -604,12 +682,60 @@ export function setActive(sessionId: string | null, group?: string): void {
 
 /** Resolves with the new session once the daemon reports it (never rejects: a create that goes
  * nowhere — the peer is down, the socket dropped — simply never answers). Most callers ignore it. */
-export function createSession(cwd: string, title?: string, kind: SessionKind = "claude", peer?: string): Promise<Session> {
+export function createSession(cwd: string, title?: string, kind: SessionKind = "claude", peer?: string, folderId?: string): Promise<Session> {
   const requestId = crypto.randomUUID();
+  if (folderId) openFolder(folderId);
   return new Promise((resolve) => {
     pendingCreates.set(requestId, resolve);
-    send({ type: "session:create", cwd, title: title || undefined, kind, requestId, peer });
+    send({ type: "session:create", cwd, title: title || undefined, kind, requestId, peer, folderId });
   });
+}
+
+/** Where what comes out of a session (a duplicate, a fork, a terminal beside it) is kept. */
+const besideFolder = (s: Session): string | undefined => folderOf(state.folders, s.id)?.id;
+
+// ---- folders ----
+
+function setShut(shutFolders: string[]): void {
+  try {
+    localStorage.setItem("henry.shutFolders", JSON.stringify(shutFolders));
+  } catch {}
+  setState({ shutFolders });
+}
+
+export function toggleFolder(id: string): void {
+  setShut(state.shutFolders.includes(id) ? state.shutFolders.filter((x) => x !== id) : [...state.shutFolders, id]);
+}
+
+/** Open the folder and those it is in, so what was just put there is in view. */
+function openFolder(id: string): void {
+  const path = lineage(state.folders, state.folders.folders.find((f) => f.id === id)).map((f) => f.id);
+  if (path.some((x) => state.shutFolders.includes(x))) setShut(state.shutFolders.filter((x) => !path.includes(x)));
+}
+
+/** Returns the new folder's id, for naming it as it appears. */
+export function createFolder(name: string, parentId?: string, sessionId?: string): string {
+  const id = crypto.randomUUID();
+  if (parentId) openFolder(parentId);
+  send({ type: "folder:create", id, name, parentId });
+  if (sessionId) fileSession(sessionId, id);
+  return id;
+}
+
+export function updateFolder(folderId: string, patch: { name?: string; private?: boolean; cwd?: string | null; peer?: string }): void {
+  send({ type: "folder:update", folderId, ...patch });
+}
+
+export function moveFolder(folderId: string, parentId: string | null, before?: string): void {
+  send({ type: "folder:move", folderId, parentId, before });
+}
+
+export function deleteFolder(folderId: string): void {
+  send({ type: "folder:delete", folderId });
+}
+
+export function fileSession(sessionId: string, folderId: string | null, before?: string): void {
+  send({ type: "folder:file", sessionId, folderId, before });
 }
 
 /**
@@ -639,14 +765,14 @@ export function whenSession(sessionId: string, ready: (s: Session) => boolean, t
 /** Another tab of the same kind in the active session's folder, on the same machine. Nothing happens with no active tab. */
 export function duplicateSession(): void {
   const s = state.sessions.find((x) => x.id === state.activeSessionId);
-  if (s) createSession(s.cwd, undefined, s.kind ?? "claude", s.peer);
+  if (s) createSession(s.cwd, undefined, s.kind ?? "claude", s.peer, besideFolder(s));
 }
 
 /** A terminal in the folder of the session in view, on its machine — whatever kind that session
  * is. Nothing happens with no active tab: there is no folder to open one in. */
 export function terminalHere(): void {
   const s = state.sessions.find((x) => x.id === state.activeSessionId);
-  if (s) createSession(s.cwd, undefined, "shell", s.peer);
+  if (s) createSession(s.cwd, undefined, "shell", s.peer, besideFolder(s));
 }
 
 /** A Claude session whose conversation can be copied into a new tab (forkSession). */
@@ -660,19 +786,33 @@ export function forkSession(s: Session | undefined = state.sessions.find((x) => 
   if (!s || !canFork(s)) return;
   const requestId = crypto.randomUUID();
   pendingCreates.set(requestId, () => {});
-  send({ type: "session:create", cwd: s.cwd, title: s.title, fork: s.id, requestId, peer: s.peer });
+  send({ type: "session:create", cwd: s.cwd, title: s.title, fork: s.id, requestId, peer: s.peer, folderId: besideFolder(s) });
 }
 
-/** Start a new tab that resumes an exited session's Claude conversation, and drop the old tab. */
+/** An exited session with a conversation to go back to, or a terminal you keep in a folder. */
+export function canResume(s: Session): boolean {
+  return s.status !== "running" && s.command !== "external" && (!!s.claudeSessionId || (s.kind === "shell" && !s.peer && !!besideFolder(s)));
+}
+
+/** Bring an exited session back in its own row: its conversation, or a fresh shell. On a paired
+ * machine, or for a Claude that ran inside a terminal, that is a new session in the same folder. */
 export function resumeSession(s: Session): void {
-  if (!s.claudeSessionId) return;
+  if (!canResume(s)) return;
+  if (!s.peer && (s.kind !== "shell" || !s.claudeSessionId)) {
+    setActive(s.id);
+    return send({ type: "session:resume", sessionId: s.id });
+  }
   const requestId = crypto.randomUUID();
   pendingCreates.set(requestId, () => {});
-  send({ type: "session:create", cwd: s.cwd, title: s.title, resume: s.claudeSessionId, requestId, peer: s.peer });
+  send({ type: "session:create", cwd: s.cwd, title: s.title, resume: s.claudeSessionId, requestId, peer: s.peer, folderId: besideFolder(s) });
   killSession(s.id);
 }
 
 export function killSession(sessionId: string): void {
+  // Closing an ended one lets go of its place. Only said for a paired machine's, whose daemon has
+  // no say in our folders; ours sees to its own.
+  const s = state.sessions.find((x) => x.id === sessionId);
+  if (s?.peer && s.status !== "running" && besideFolder(s)) fileSession(s.id, null);
   send({ type: "session:kill", sessionId });
 }
 

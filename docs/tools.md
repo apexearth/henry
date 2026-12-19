@@ -65,7 +65,8 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
 - **`henry_sessions(filter?)` and `henry_message(to, text)`** let sessions work together
   without the user carrying every line (`daemon/src/messages.ts`). The first lists every running
   Claude session here and on connected paired machines, but not coordinators: title, id, machine,
-  working directory, activity. The second takes an id (or its first 8 characters) or an exact
+  working directory, activity, nearest first in your folders, and none across a private folder's
+  wall ([folders.md](folders.md)). The second takes an id (or its first 8 characters) or an exact
   title, never a guess, since a message to the wrong session is worse than none. The answer is the
   recipient's own `henry_message` back.
 - **A message is mail: stored the moment it is sent, and Henry's to deliver until it has been

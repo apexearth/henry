@@ -18,6 +18,7 @@ import { RELAYED_SLICE_BYTES, type FedState, type PeerLink } from "./fed-peer";
 import * as git from "./git";
 import * as github from "./github";
 import * as files from "./files";
+import * as folders from "./folders";
 import * as filewatch from "./filewatch";
 import { readHistory } from "./history";
 import { backfillPresence, humanStats, notePresence } from "./human";
@@ -167,7 +168,7 @@ export function buildState(): StateSnapshot {
 
 /** What a peer is shown: our sessions, repos, flags, usage, topics. Never the config (keys). */
 function peerState(): FedState {
-  const { config: _config, uiBuild: _build, firstRun: _first, ...rest } = localState();
+  const { config: _config, uiBuild: _build, firstRun: _first, folders: _folders, ...rest } = localState();
   // A much older daemon reads `playbook` without a guard and drops the link when it is
   // missing; an empty one keeps a not-yet-updated machine linked.
   const compat: FedState & { playbook: [] } = { ...rest, playbook: [] };
@@ -184,6 +185,7 @@ function localState(): StateSnapshot {
     flags: db.listFlags({ limit: federation.STATE_FLAGS }),
     attention: attention.open(),
     topics: topics.list(),
+    folders: folders.tree(),
     usage,
     config,
     firstRun: isFirstRun(),
@@ -251,6 +253,11 @@ sessions.on("update", (session) => broadcast({ type: "session:update", session }
 const sizes = new WeakMap<Client, Map<string, { cols: number; rows: number }>>();
 
 async function handleMessage(client: Client, msg: ClientMessage): Promise<void> {
+  // Folders are this daemon's, whichever machine the session being filed is on, and no peer's business.
+  if (isFolderMessage(msg)) {
+    if (client.fromPeer) return console.error(`[fed] refused ${msg.type} from a peer`);
+    return folderMessage(msg);
+  }
   // A session relayed from a paired machine: its link answers, in the same shapes. Not for a
   // peer, though: pairing is between two machines, and a peer must not reach our other peers
   // through us (its own pairing with them is the only way).
@@ -310,7 +317,10 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
       if (msg.peer) {
         const remote = federation.linkNamed(msg.peer);
         if (!remote) return console.error(`[ws] session:create on ${msg.peer}: no such connected peer`);
-        remote.create(msg, (session) => client.send({ type: "session:update", session, requestId: msg.requestId }));
+        remote.create({ ...msg, folderId: undefined }, (session) => {
+          fileNew(session.id, msg.folderId);
+          client.send({ type: "session:update", session, requestId: msg.requestId });
+        });
         return;
       }
       // The manager's "update" listener broadcasts too; this direct send carries the requestId
@@ -331,13 +341,24 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
         fork: source?.claudeSessionId,
         parentSessionId: source?.id,
       });
+      if (!client.fromPeer) fileNew(session.id, msg.folderId);
       client.send({ type: "session:update", session, requestId: msg.requestId });
       return;
     }
     case "session:kill":
       sessions.kill(msg.sessionId);
-      if (!sessions.get(msg.sessionId)) broadcast({ type: "state", ...buildState() });
+      if (!sessions.get(msg.sessionId)) {
+        folders.file(msg.sessionId, null);
+        broadcast({ type: "state", ...buildState() });
+      }
       return;
+    case "session:resume": {
+      const s = sessions.get(msg.sessionId);
+      if (!s || s.status !== "exited" || s.command === "external") return;
+      const path = transcript.transcriptPathOf(s);
+      await sessions.respawn(s, { ...topics.inherit(s, true), resume: !!path && existsSync(path) });
+      return;
+    }
     case "session:restart": {
       const refused = sleep.restart(msg.sessionId);
       if (refused) console.error(`[ws] restart ${msg.sessionId.slice(0, 8)}: ${refused}`);
@@ -384,6 +405,33 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
       client.send({ type: "state", ...buildState() });
       return;
   }
+}
+
+type FolderMessage = Extract<ClientMessage, { type: `folder:${string}` }>;
+const isFolderMessage = (msg: ClientMessage): msg is FolderMessage => msg.type.startsWith("folder:");
+
+function folderMessage(msg: FolderMessage): void {
+  try {
+    switch (msg.type) {
+      case "folder:create":
+        return folders.create(msg.id, msg.name, msg.parentId);
+      case "folder:update":
+        return folders.update(msg.folderId, msg);
+      case "folder:move":
+        return folders.move(msg.folderId, msg.parentId, msg.before);
+      case "folder:delete":
+        return folders.remove(msg.folderId);
+      case "folder:file":
+        return folders.file(msg.sessionId, msg.folderId, msg.before);
+    }
+  } catch (e) {
+    console.error(`[ws] ${msg.type}: ${(e as Error).message}`);
+  }
+}
+
+/** A session started in a folder goes there; one whose folder went meanwhile is simply in none. */
+function fileNew(sessionId: string, folderId: string | undefined): void {
+  if (folderId) folderMessage({ type: "folder:file", sessionId, folderId });
 }
 
 async function topicMessage(msg: Extract<ClientMessage, { type: `topic:${string}` }>): Promise<topics.Result<unknown>> {
@@ -513,6 +561,7 @@ export async function startServer(): Promise<void> {
   attention.setWindowCount(windowCount);
   attention.start();
   topics.setBroadcast(broadcast);
+  folders.setBroadcast(toWindows);
   topics.start();
   restore.start(broadcast);
   sleep.start();

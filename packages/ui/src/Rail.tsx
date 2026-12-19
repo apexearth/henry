@@ -1,7 +1,8 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { isClaudeSession, type Session, type SessionActivity, type Topic } from "@henry/shared";
+import { folderOf, folderPath, isClaudeSession, type Folder, type Session, type SessionActivity, type Topic } from "@henry/shared";
 import { useRang } from "./chime";
 import { ContextMenu } from "./ContextMenu";
+import { FolderChoices, FolderHead, FolderMenu, MenuSection, useRailDrag } from "./RailFolders";
 import { RepoPicker } from "./RepoPicker";
 import { NewTopic, TopicModal } from "./TopicModal";
 import { MOD, baseName, isMac } from "./platform";
@@ -10,7 +11,7 @@ import { hueText, nameHue } from "./theme";
 import { popOutSession, showSession } from "./dock";
 import { isPoppedOut, usePoppedOut } from "./popout";
 import { markUnread } from "./seen";
-import { activeRowIndex, answerAttention, answerSuggestion, busy, canFork, duplicateSession, forkSession, hiddenCount, hideSessions, isUnseen, joinTopic, killSession, markSeen, railGroups, railRows, remindSession, restartSession, resumeSession, setActive, setGroupBy, showAllSessions, terminalHere, toggleMachine, toggleShowClosed, useStore, type GroupBy } from "./ws";
+import { activeRowIndex, answerAttention, answerSuggestion, busy, canFork, canResume, closedCount, createFolder, duplicateSession, fileSession, forkSession, hiddenCount, hideSessions, inactiveCount, isUnseen, joinTopic, killSession, markSeen, railGroups, railRows, remindSession, restartSession, resumeSession, setActive, setGroupBy, showAllSessions, terminalHere, toggleHideInactive, toggleMachine, toggleShowClosed, updateFolder, useStore, type GroupBy } from "./ws";
 
 const base = baseName;
 
@@ -142,8 +143,15 @@ function rowTitle(s: Session, topics: Topic[], underTopic: boolean): string {
   return `${topics.find((t) => t.id === s.topicId)?.name ?? "topic"} coordinator`;
 }
 
-/** A rail row's right-click menu: read / unread, a fork, a topic, and a reminder to come back. */
-function RowMenu({ x, y, session, now, onClose, onNewTopic }: { x: number; y: number; session: Session; now: number; onClose: () => void; onNewTopic: (sessionId: string) => void }) {
+/** Bring an exited session back and show it. */
+function resume(s: Session): void {
+  resumeSession(s);
+  if (!s.peer) showSession(s.id);
+}
+
+/** A rail row's right-click menu: what you do to the session first, then where it is kept, then
+ * what you do to its Claude. Lists stay shut until asked for. */
+function RowMenu({ x, y, session, now, onClose, onNewTopic, onNewFolder }: { x: number; y: number; session: Session; now: number; onClose: () => void; onNewTopic: (sessionId: string) => void; onNewFolder: (sessionId: string) => void }) {
   // The row's session as the store has it now, not as it was when the menu opened.
   const s = useStore((st) => st.sessions.find((v) => v.id === session.id)) ?? session;
   // A session joins a topic on its own machine, or on a machine this window's is linked with both
@@ -157,46 +165,66 @@ function RowMenu({ x, y, session, now, onClose, onNewTopic }: { x: number; y: nu
   const current = all.find((t) => t.id === s.topicId);
   const away = (t: Topic) => (t.peer === s.peer ? "" : ` on ${t.peer ?? host ?? "this machine"}`);
   const canTopic = !s.coordinator;
+  const folder = useStore((st) => folderOf(st.folders, s.id));
+  const on = s.status === "running";
   const act = (fn: () => void) => () => {
     fn();
     onClose();
   };
+  const keptIn = (
+    <MenuSection label={folder ? "move to folder" : "put in folder"} value={folder?.name}>
+      <FolderChoices current={folder?.id} onPick={(id) => { fileSession(s.id, id); onClose(); }} />
+      <button onClick={act(() => onNewFolder(s.id))}>new folder…</button>
+      {folder && <button onClick={act(() => fileSession(s.id, null))}>take out of “{folder.name}”</button>}
+    </MenuSection>
+  );
+  if (!on) {
+    return (
+      <ContextMenu x={x} y={y} className="rail-menu" onClose={onClose}>
+        {canResume(s) && <button onClick={act(() => resume(s))}>{s.claudeSessionId ? "resume" : "start again"}</button>}
+        {keptIn}
+        <div className="menu-sep" />
+        <button onClick={act(() => killSession(s.id))}>remove from the rail</button>
+      </ContextMenu>
+    );
+  }
   return (
     <ContextMenu x={x} y={y} className="rail-menu" onClose={onClose}>
       {isUnseen(s)
         ? <button onClick={act(() => markSeen(s.id, true))}>mark as read</button>
         : <button onClick={act(() => markUnread(s.id))}>mark as unread</button>}
       <button onClick={act(() => popOutSession(s.id))}>{isPoppedOut(s.id) ? "bring its window forward" : "open in its own window"}</button>
-      {canFork(s) && (
-        <button onClick={act(() => forkSession(s))} title="a new tab that starts from a copy of this conversation; this one carries on untouched">
-          fork into a new tab ({FORK_KEY})
-        </button>
-      )}
-      {canFork(s) && s.status === "running" && (
-        <button onClick={act(() => restartSession(s.id))} title="end its Claude and start it again on the same conversation, here and in the same mode, so it picks up new tools, settings and CLAUDE.md; a turn in progress is cut off">
-          restart Claude
-        </button>
-      )}
+      <MenuSection label="remind me" value={s.remindAt !== undefined ? clock(s.remindAt, now) : undefined}>
+        {REMIND.map(([label, at]) => (
+          <button key={label} onClick={act(() => remindSession(s.id, at(Date.now())))} title="it leaves the unread pile now and comes back, with a notification, then">
+            {label}
+          </button>
+        ))}
+        {s.remindAt !== undefined && <button onClick={act(() => remindSession(s.id, null))}>cancel the reminder</button>}
+      </MenuSection>
+      <div className="menu-sep" />
+      {keptIn}
       {canTopic && (
-        <>
-          <div className="menu-sep" />
+        <MenuSection label="topic" value={current?.name ?? "none"}>
           {topics.filter((t) => t.id !== s.topicId).map((t) => (
             <button key={t.id} onClick={act(() => joinTopic(s.id, t.id))} title={t.brief || "no brief yet"}>
-              {current ? "move" : "add"} to topic “{t.name}”{away(t)}
+              {t.name}{away(t)}
             </button>
           ))}
           {current && <button onClick={act(() => joinTopic(s.id, null))}>take out of “{current.name}”{away(current)}</button>}
-          <button onClick={act(() => onNewTopic(s.id))}>new topic with this session…</button>
-        </>
+          <button onClick={act(() => onNewTopic(s.id))}>new topic…</button>
+        </MenuSection>
       )}
-      <div className="menu-sep" />
-      {REMIND.map(([label, at]) => (
-        <button key={label} onClick={act(() => remindSession(s.id, at(Date.now())))} title="it leaves the unread pile now and comes back, with a notification, then">
-          remind me {label}
-        </button>
-      ))}
-      {s.remindAt !== undefined && (
-        <button onClick={act(() => remindSession(s.id, null))}>cancel the reminder at {clock(s.remindAt, now)}</button>
+      {canFork(s) && (
+        <>
+          <div className="menu-sep" />
+          <button onClick={act(() => forkSession(s))} title="a new tab that starts from a copy of this conversation; this one carries on untouched">
+            fork into a new tab <span className="files-menu-key">{FORK_KEY}</span>
+          </button>
+          <button onClick={act(() => restartSession(s.id))} title="end its Claude and start it again on the same conversation, here and in the same mode, so it picks up new tools, settings and CLAUDE.md; a turn in progress is cut off">
+            restart Claude
+          </button>
+        </>
       )}
     </ContextMenu>
   );
@@ -204,7 +232,8 @@ function RowMenu({ x, y, session, now, onClose, onNewTopic }: { x: number; y: nu
 
 const GROUP_LABEL: Record<GroupBy, string> = {
   none: "no grouping",
-  cwd: "by folder",
+  folder: "by folder",
+  cwd: "by directory",
   repos: "by repo",
   attention: "by attention",
   topic: "by topic",
@@ -216,6 +245,8 @@ const GROUP_LABEL: Record<GroupBy, string> = {
  */
 export function LeftPane() {
   const [picker, setPicker] = useState(false);
+  // From a folder's menu: where a new session in it runs, or the directory it is to remember.
+  const [folderPick, setFolderPick] = useState<{ folder: Folder; remember: boolean } | null>(null);
 
   // In the macOS shell the File menu owns ⌘N / ⌘D and calls us through onMenu; the Windows shell
   // has no menu, so Ctrl+N lands here like in a tab (WebView2 reserves nothing). In a browser tab
@@ -254,13 +285,17 @@ export function LeftPane() {
 
   return (
     <>
-      <Rail onNew={() => setPicker(true)} />
+      <Rail onNew={() => setPicker(true)} onFolderPick={(folder, remember) => setFolderPick({ folder, remember })} />
       {picker && <RepoPicker onClose={() => setPicker(false)} />}
+      {folderPick && (
+        <RepoPicker folder={folderPick.folder} onClose={() => setFolderPick(null)}
+          onChoose={folderPick.remember ? (cwd, peer) => updateFolder(folderPick.folder.id, { cwd, peer }) : undefined} />
+      )}
     </>
   );
 }
 
-function Rail({ onNew }: { onNew: () => void }) {
+function Rail({ onNew, onFolderPick }: { onNew: () => void; onFolderPick: (folder: Folder, remember: boolean) => void }) {
   const rows = useStore(railRows);
   const here = useStore(activeRowIndex);
   const groups = useStore(railGroups);
@@ -270,6 +305,8 @@ function Rail({ onNew }: { onNew: () => void }) {
   const sessions = useStore((s) => s.sessions);
   const showClosed = useStore((s) => s.showClosed);
   const hidden = useStore(hiddenCount);
+  const hideInactive = useStore((s) => s.hideInactive);
+  const inactive = useStore(inactiveCount);
   const active = useStore((s) => s.activeSessionId);
   const talkingTo = useStore((s) => s.talkSessionId);
   const flags = useStore((s) => s.flags);
@@ -279,15 +316,22 @@ function Rail({ onNew }: { onNew: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number; session: Session } | null>(null);
   const [topicOpen, setTopicOpen] = useState<string | null>(null);
   const [newTopic, setNewTopic] = useState<{ sessionId?: string } | null>(null);
+  const tree = useStore((s) => s.folders);
+  const byFolder = groupBy === "folder";
+  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const menuFolder = folderMenu && tree.folders.find((f) => f.id === folderMenu.id);
+  const drag = useRailDrag(byFolder && !renaming);
   // Not a native <select>: WebView2 on Windows places that popup off the bottom of the screen.
   const [groupMenu, setGroupMenu] = useState<{ left: number; bottom: number } | null>(null);
   const suggested = (id: string) => topics.flatMap((t) => t.suggestions.filter((x) => x.sessionId === id).map((x) => ({ topic: t, reason: x.reason })));
   const out = usePoppedOut();
 
-  // The repo sub-label repeats the header under "by folder" / "by repo", so it only shows
+  // The repo sub-label repeats the header under "by directory" / "by repo", so it only shows
   // where it is the row's only repo cue. "No topic" is such a place too: what is in it has
   // nothing else in common.
-  const showSub = groupBy === "none" || groupBy === "attention";
+  const showSub = groupBy === "none" || groupBy === "attention" || byFolder;
   // Machines are delimited only once a paired machine's sessions are listed; on its own,
   // this machine's list has no header to carry.
   const relayed = groups.some((g) => g.peer);
@@ -296,7 +340,7 @@ function Rail({ onNew }: { onNew: () => void }) {
   const asks = (id: string) => attention.filter((a) => a.sessionId === id);
   // Counted off the sessions themselves: under "by repo" a session can appear in several groups.
   const running = sessions.filter((s) => s.status === "running").length;
-  const closed = sessions.length - running;
+  const closed = useStore(closedCount);
   const needsInput = sessions.filter((s) => s.activity === "needsInput" && s.status === "running").length;
   const working = sessions.filter((s) => busy(s) && s.status === "running").length;
 
@@ -308,9 +352,18 @@ function Rail({ onNew }: { onNew: () => void }) {
           <button className="rail-toggle" onClick={showAllSessions} title="bring every hidden session back into the list">show all</button>
         </div>
       )}
-      <div className="rail-list">
+      <div className="rail-list" onPointerDown={drag.onPointerDown}
+        onContextMenu={(e) => {
+          // A row's or a folder's own menu has already claimed the click.
+          if (e.defaultPrevented) return;
+          e.preventDefault();
+          setPaneMenu({ x: e.clientX, y: e.clientY });
+        }}>
+        {byFolder && !tree.folders.length && (
+          <div className="rail-hint">No folders yet. Make one with “+ folder” below, then drag sessions into it, or right-click one to file it.</div>
+        )}
         {groups.map((g, gi) => (
-          <div key={g.key} className={"rail-group" + (g.topicId ? " tinted" : "")} style={g.topicId ? ({ "--tint": hueText(g.hue!) } as CSSProperties) : undefined}>
+          <div key={g.key} className={"rail-group" + (g.topicId ? " tinted" : "") + (g.depth ? " nested" : "")} style={g.topicId ? ({ "--tint": hueText(g.hue!) } as CSSProperties) : g.depth ? ({ "--depth": g.depth } as CSSProperties) : undefined}>
             {relayed && (gi === 0 || groups[gi - 1]!.peer !== g.peer) && (
               <button className={"rail-machine-h" + (g.peer ? " remote" : "")}
                 onClick={() => toggleMachine(g.peer)}
@@ -320,7 +373,18 @@ function Rail({ onNew }: { onNew: () => void }) {
                 <span className="fold" aria-hidden>{g.hidden ? "▸" : "▾"}</span>
               </button>
             )}
-            {g.label && (
+            {g.folderId && (
+              <FolderHead group={g} editing={renaming === g.folderId} drop={drag.dropClass("folder", g.folderId)} onEditEnd={() => setRenaming(null)}
+                onMenu={(x, y) => setFolderMenu({ x, y, id: g.folderId! })}
+                onNewIn={() => onFolderPick(tree.folders.find((f) => f.id === g.folderId)!, false)} />
+            )}
+            {g.folderId === null && (
+              <div className={"rail-group-h" + drag.dropClass("folder", null)} data-rail-folder="" title={g.title}>
+                <span className="name">{g.label}</span>
+                <span className="n">{g.count || ""}</span>
+              </div>
+            )}
+            {g.label && g.folderId === undefined && (
               <div className="rail-group-h" title={g.title}>
                 {g.topicId
                   ? <button className="name topic" style={{ color: hueText(g.hue!) }} onClick={() => setTopicOpen(g.topicId!)}
@@ -363,14 +427,13 @@ function Rail({ onNew }: { onNew: () => void }) {
               const chips = on && !s.topicId ? suggested(s.id) : [];
               const topicName = !g.topicId && !s.coordinator ? topics.find((t) => t.id === s.topicId)?.name : undefined;
               return (
-                <div key={g.key + "\n" + s.id} className={"rail-item" + mark + (on ? "" : " off") + (fade ? " neglect-" + fade : "") + (ask.length ? " asking" : "") + (fresh ? " unseen" : "") + (s.id === talkingTo ? " talking" : "") + ringing} onClick={() => { setActive(s.id, g.key); showSession(s.id); }}
+                <div key={g.key + "\n" + s.id} className={"rail-item" + mark + (on ? "" : " off") + (fade ? " neglect-" + fade : "") + (ask.length ? " asking" : "") + (fresh ? " unseen" : "") + (s.id === talkingTo ? " talking" : "") + ringing + drag.dropClass("session", s.id)} onClick={() => { setActive(s.id, g.key); showSession(s.id); }}
+                  data-rail-session={s.id} data-rail-in={g.folderId ?? ""}
                   onContextMenu={(e) => {
-                    // Exited rows have nothing to mark: the browser's own menu stays.
-                    if (!on) return;
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, session: s });
                   }}
-                  title={`${s.id === talkingTo ? "talk mode is on with this session: what you say goes here\n" : ""}${ask.map((a) => `asking you: ${a.message} (${until(a.deadline, now)})\n`).join("")}${fresh ? `not seen yet${since(s.unseenSince, now) ? `, for ${since(s.unseenSince, now)}` : ""}\n` : ""}${remindAt ? `reminder at ${clock(remindAt, now)}\n` : ""}${forkedFrom ? `forked from ${forkedFrom}\n` : ""}${s.coordinator ? "this topic's coordinator: it reads what the topic's sessions are doing and keeps their brief\n" : topicName ? `in the topic “${topicName}”\n` : ""}${what}, ${state}${on && s.activity ? ` — ${ACTIVITY_TEXT[s.activity]}${ago && busy(s) ? ` for ${ago}` : ""}` : ""}${yours}\n${s.cwd}${s.peer ? `\non ${s.peer} (remote, via its own Henry daemon)` : s.host ? `\non ${s.host}` : ""}${i >= 0 && i < 9 ? `\n${MOD}${i + 1}` : ""}${on ? `\nright click: mark unread, ${canFork(s) ? "fork, restart Claude, " : ""}${!s.coordinator ? "topic, " : ""}remind me later` : ""}`}>
+                  title={`${s.id === talkingTo ? "talk mode is on with this session: what you say goes here\n" : ""}${ask.map((a) => `asking you: ${a.message} (${until(a.deadline, now)})\n`).join("")}${fresh ? `not seen yet${since(s.unseenSince, now) ? `, for ${since(s.unseenSince, now)}` : ""}\n` : ""}${remindAt ? `reminder at ${clock(remindAt, now)}\n` : ""}${forkedFrom ? `forked from ${forkedFrom}\n` : ""}${s.coordinator ? "this topic's coordinator: it reads what the topic's sessions are doing and keeps their brief\n" : topicName ? `in the topic “${topicName}”\n` : ""}${what}, ${state}${on && s.activity ? ` — ${ACTIVITY_TEXT[s.activity]}${ago && busy(s) ? ` for ${ago}` : ""}` : ""}${yours}\n${s.cwd}${s.peer ? `\non ${s.peer} (remote, via its own Henry daemon)` : s.host ? `\non ${s.host}` : ""}${i >= 0 && i < 9 ? `\n${MOD}${i + 1}` : ""}${!byFolder && folderOf(tree, s.id) ? `\nkept in ${folderPath(tree, folderOf(tree, s.id))}` : ""}\nright click: menu${byFolder ? " · drag to move" : ""}`}>
                   {on && claude && <Spark prompts={s.prompts} now={now} />}
                   {/* Idle greys Clawd only once the row has begun to fade: in your working set it is still your move. */}
                   {claude ? <ClaudeMark on={on} asleep={asleep} activity={on ? (s.activity === "idle" && !fade ? "waiting" : s.activity) : undefined} /> : <ShellMark on={on} />}
@@ -397,10 +460,13 @@ function Rail({ onNew }: { onNew: () => void }) {
                     </button>
                   )}
                   {u.length > 0 && <span className={"badge flag" + (hasAlarm ? " alarm" : "")}>⚑ {u.length}</span>}
-                  {!on && s.claudeSessionId && !external && (
-                    <button className="close" title="resume this Claude session in a new tab"
-                      onClick={(e) => { e.stopPropagation(); resumeSession(s); }}>↻</button>
+                  {canResume(s) && (
+                    <button className="close" title={s.claudeSessionId ? "resume this conversation here" : "start a fresh terminal here"}
+                      onClick={(e) => { e.stopPropagation(); resume(s); }}>↻</button>
                   )}
+                  {/* A phone has no right click. */}
+                  <button className="close more" title="menu" aria-haspopup="menu"
+                    onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom, session: s }); }}>⋯</button>
                   {on && (
                     <button className={"close popout" + (out.includes(s.id) ? " out" : "")}
                       title={out.includes(s.id) ? "in its own window: bring that window forward" : "open in its own window; closing that window brings it back here"}
@@ -408,7 +474,7 @@ function Rail({ onNew }: { onNew: () => void }) {
                   )}
                   <button className="close hide" title="hide this session from the rail; it keeps running"
                     onClick={(e) => { e.stopPropagation(); hideSessions([s.id]); }}>⊘</button>
-                  <button className="close" title={on ? "kill session" : "close"}
+                  <button className="close" title={on ? (g.folderId ? "end session; it stays in its folder, to resume later" : "kill session") : g.folderId ? "take it out of its folder and off the rail" : "close"}
                     onClick={(e) => { e.stopPropagation(); killSession(s.id); }}>×</button>
                 </div>
               );
@@ -416,11 +482,32 @@ function Rail({ onNew }: { onNew: () => void }) {
           </div>
         ))}
       </div>
-      {menu && <RowMenu {...menu} now={Date.now()} onClose={() => setMenu(null)} onNewTopic={(sessionId) => setNewTopic({ sessionId })} />}
+      {menu && <RowMenu {...menu} now={Date.now()} onClose={() => setMenu(null)} onNewTopic={(sessionId) => setNewTopic({ sessionId })}
+        onNewFolder={(sessionId) => { setGroupBy("folder"); setRenaming(createFolder("new folder", undefined, sessionId)); }} />}
+      {folderMenu && menuFolder && (
+        <FolderMenu x={folderMenu.x} y={folderMenu.y} folder={menuFolder} onClose={() => setFolderMenu(null)} onRename={setRenaming}
+          onNewIn={() => onFolderPick(menuFolder, false)} onDirectory={() => onFolderPick(menuFolder, true)} />
+      )}
+      {paneMenu && (
+        <ContextMenu x={paneMenu.x} y={paneMenu.y} className="rail-menu" onClose={() => setPaneMenu(null)}>
+          <button onClick={() => { onNew(); setPaneMenu(null); }}>new session…</button>
+          <button onClick={() => { setGroupBy("folder"); setRenaming(createFolder("new folder")); setPaneMenu(null); }}>new folder</button>
+          <button onClick={() => { setNewTopic({}); setPaneMenu(null); }}>new topic…</button>
+          <div className="menu-sep" />
+          <MenuSection label="group" value={GROUP_LABEL[groupBy]}>
+            {(Object.keys(GROUP_LABEL) as GroupBy[]).map((k) => (
+              <button key={k} className={k === groupBy ? "on" : undefined} onClick={() => { setGroupBy(k); setPaneMenu(null); }}>{GROUP_LABEL[k]}</button>
+            ))}
+          </MenuSection>
+          {hidden > 0 && <button onClick={() => { showAllSessions(); setPaneMenu(null); }}>show {hidden} hidden</button>}
+        </ContextMenu>
+      )}
+      {drag.ghost}
       {topicOpen && <TopicModal topicId={topicOpen} onClose={() => setTopicOpen(null)} />}
       {newTopic && <NewTopic sessionId={newTopic.sessionId} onClose={() => setNewTopic(null)} />}
       <div className="rail-new-wrap">
-        <button className="rail-new" title={`new session (${isMac ? (inShell ? "⌘N" : "⌃N") : inShell ? "Ctrl+N" : "Alt+N"})`} onClick={onNew}>+ new session</button>
+        <button className="rail-new" title={`new session (${isMac ? (inShell ? "⌘N" : "⌃N") : inShell ? "Ctrl+N" : "Alt+N"})`} onClick={onNew}>{byFolder ? "+ session" : "+ new session"}</button>
+        {byFolder && <button className="rail-new topic" title="a place to keep sessions; folders go inside folders" onClick={() => setRenaming(createFolder("new folder"))}>+ folder</button>}
         {groupBy === "topic" && <button className="rail-new topic" title="a named set of sessions, with a coordinator that keeps them aware of each other" onClick={() => setNewTopic({})}>+ topic</button>}
       </div>
       <div className="rail-foot">
@@ -447,6 +534,12 @@ function Rail({ onNew }: { onNew: () => void }) {
               ))}
             </div>
           </>
+        )}
+        {inactive > 0 && (
+          <button className="rail-toggle" onClick={toggleHideInactive}
+            title={`running, but idle and not opened or typed into for a day\nclick: ${hideInactive ? "list them again" : "hide them; they keep running, and come back when something happens in them"}`}>
+            {inactive} inactive {hideInactive ? "▸" : "▾"}
+          </button>
         )}
         {closed > 0 && (
           <button className="rail-toggle" onClick={toggleShowClosed} title={showClosed ? "hide exited sessions" : "list exited sessions below, newest first"}>

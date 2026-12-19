@@ -12,6 +12,7 @@ import * as db from "./db";
 import * as engagement from "./engagement";
 import * as git from "./git";
 import * as mail from "./mail";
+import * as messages from "./messages";
 import * as rules from "./rules";
 import { broadcast } from "./server";
 import { sessions } from "./sessions";
@@ -182,6 +183,8 @@ function ingestHookInner(body: HookBody): IngestResult {
     } catch (e) {
       console.error("[hook] topic context failed:", e);
     }
+    const near = messages.neighbours(session.id);
+    if (near) result.context = result.context ? `${result.context}\n\n${near}` : near;
     if (heard) result.context = result.context ? `${result.context}\n\n${heard}` : heard;
     if (mailed) result.context = result.context ? `${result.context}\n\n${mailed}` : mailed;
   }

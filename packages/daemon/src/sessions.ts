@@ -325,7 +325,9 @@ class SessionManager extends EventEmitter<SessionEvents> {
       .filter((s) => !this.live.has(s.id) && !known.has(s.id) && endedAt(s) >= cutoff)
       .sort((a, b) => endedAt(b) - endedAt(a))
       .slice(0, 20);
-    for (const s of recent) {
+    // One you put in a folder keeps its place there however long ago it ended.
+    const kept = db.filedSessions().filter((s) => !this.live.has(s.id) && !known.has(s.id) && !recent.some((r) => r.id === s.id));
+    for (const s of [...recent, ...kept]) {
       if (s.status === "running") s.status = "exited";
       const note = "\x1b[2m[henry] session from a previous daemon run; terminal output was not retained\x1b[0m\r\n";
       this.hold(s.id, { session: s, local: note, external: s.command === "external" });
@@ -431,8 +433,8 @@ class SessionManager extends EventEmitter<SessionEvents> {
   }
 
   /**
-   * Start a session again in its own row after sessiond lost it (restore.ts decides which, and
-   * with what): the same id, so its tab, topic, flags and history stay where they were. Claude
+   * Start a session again in its own row, after sessiond lost it (restore.ts decides which, and
+   * with what) or when you resume it: the same id, so its tab, folder, topic, flags and history stay where they were. Claude
    * resumes its conversation; a terminal starts a fresh shell in the same folder.
    */
   async respawn(prior: Session, how: Respawn): Promise<Session | undefined> {
@@ -465,11 +467,11 @@ class SessionManager extends EventEmitter<SessionEvents> {
     this.hold(prior.id, { session });
     db.reopenSession(prior.id);
     db.updateSession(prior.id, { command: session.command, claudeActive: false, topicId: session.topicId, coordinator: !!session.coordinator, asleepSince: undefined });
-    if (waking) {
-      rmSync(screenFile(prior.id), { force: true });
-      // Windows still show the saved screen; Claude draws its own from a blank one.
-      this.emit("data", prior.id, "\x1bc");
-    }
+    if (waking) rmSync(screenFile(prior.id), { force: true });
+    // sessiond keeps an ended PTY's record until told, and will not start another under its id.
+    else if (held && held.local === undefined) this.client.send({ op: "kill", id: prior.id });
+    // Windows still show the old screen; the new process draws its own from a blank one.
+    if (held) this.emit("data", prior.id, "\x1bc");
     this.launch(session, args, held?.size?.cols, held?.size?.rows);
     return session;
   }

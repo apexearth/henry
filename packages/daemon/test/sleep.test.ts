@@ -360,4 +360,43 @@ describe("a quiet session sleeps and wakes", () => {
     w.send({ type: "session:kill", sessionId: rid });
     w.close();
   }, 30000);
+
+  test("an ended session in a folder keeps its place for good, and resumes in it", async () => {
+    const port = PORT_A + 2;
+    const before = await openWindow(PORT_A + 1);
+    const folder = crypto.randomUUID();
+    before.send({ type: "folder:create", id: folder, name: "Later" });
+    before.send({ type: "folder:file", sessionId: id, folderId: folder });
+    await waitFor("filed", async () => (await state(PORT_A + 1)).folders?.filed[id]);
+    before.close();
+    await stopDaemon();
+    // Long past the day an exited session is otherwise listed for.
+    const { Database } = await import("bun:sqlite");
+    const raw = new Database(join(home, "henry.db"));
+    raw.prepare("UPDATE sessions SET ended_at = ?, created_at = ? WHERE id = ?").run(NOW - 30 * 24 * HOUR, NOW - 31 * 24 * HOUR, id);
+    raw.close();
+
+    await startDaemon(port);
+    const s = await state(port);
+    expect(s.sessions.find((x) => x.id === id)?.status).toBe("exited");
+    expect(s.folders).toMatchObject({ folders: [{ name: "Later" }], filed: { [id]: { folderId: folder } } });
+
+    const w = await openWindow(port);
+    w.send({ type: "attach", sessionId: id });
+    const resumed = () => w.screen(id).split("fake-claude resumed").length - 1;
+    const status = async () => (await state(port)).sessions.find((x) => x.id === id)?.status;
+    w.send({ type: "session:resume", sessionId: id });
+    await waitFor("resumed", () => (resumed() === 1 ? true : undefined), 15000);
+    expect(await status()).toBe("running");
+    // Ended under this sessiond, which still keeps its record, and resumed again.
+    w.send({ type: "session:kill", sessionId: id });
+    await waitFor("ended", async () => ((await status()) === "exited" ? true : undefined), 15000);
+    w.send({ type: "session:resume", sessionId: id });
+    await waitFor("resumed again", () => (resumed() === 2 ? true : undefined), 15000);
+    const after = await state(port);
+    expect(after.sessions.filter((x) => x.claudeSessionId === id)).toHaveLength(1);
+    expect(after.folders!.filed[id]!.folderId).toBe(folder);
+    w.send({ type: "session:kill", sessionId: id });
+    w.close();
+  }, 60000);
 });

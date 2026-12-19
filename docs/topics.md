@@ -80,7 +80,8 @@ machine in the label. A turn you start in a member is yours and sends nothing ba
 - **In the rail**, "by topic" lists each machine's open topics under that machine, coordinator
   first (◆), then its "no topic". A member on another machine is listed in its topic there,
   marked with the machine it runs on, not under its own machine.
-  Empty topics still show, so one whose coordinator exited can be opened. The header opens the
+  Empty topics still show, so one whose coordinator exited can be opened; one whose sessions are
+  all hidden goes with them, until they are shown again. The header opens the
   topic: rename it, edit the brief, see the notes and members, start a coordinator, close it.
   A row's right-click menu adds it to a topic, moves it, takes it out, or starts a new topic
   with it. It offers topics on the row's own machine, and topics on a machine linked both ways

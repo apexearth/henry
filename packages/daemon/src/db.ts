@@ -2,7 +2,7 @@
 // later milestones only add queries here.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Mail, type Session, type SessionUsage } from "@henry/shared";
+import { isSyntheticPrompt, type Attention, type Flag, type Folder, type FolderTree, type HenryEvent, type Mail, type Session, type SessionUsage } from "@henry/shared";
 import { henryDir } from "./config";
 
 export const dbPath = join(henryDir, "henry.db");
@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS topic_suggestions (
   ts INTEGER NOT NULL,
   dismissed_at INTEGER,
   PRIMARY KEY (topic_id, session_id)
+);
+
+-- folders.ts: your folders, and which sessions (this machine's or a paired one's) are in which.
+CREATE TABLE IF NOT EXISTS folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  parent_id TEXT,
+  pos INTEGER NOT NULL,
+  cwd TEXT,
+  peer TEXT,
+  private INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS filed (
+  session_id TEXT PRIMARY KEY,
+  folder_id TEXT NOT NULL,
+  pos INTEGER NOT NULL
 );
 
 -- mail.ts: what sessions send each other, kept until the recipient has been given it.
@@ -542,9 +558,53 @@ export function listOpenAttention(): Attention[] {
   return (db.prepare("SELECT * FROM attention WHERE done IS NULL ORDER BY ts ASC").all() as AttentionRow[]).map(rowToAttention);
 }
 
+// ---- folders ----
+
+export function folderTree(): FolderTree {
+  const rows = db.prepare("SELECT * FROM folders ORDER BY pos, rowid").all() as { id: string; name: string; parent_id: string | null; cwd: string | null; peer: string | null; private: number }[];
+  const filed = db.prepare("SELECT * FROM filed").all() as { session_id: string; folder_id: string; pos: number }[];
+  return {
+    folders: rows.map((r) => ({ id: r.id, name: r.name, parentId: r.parent_id ?? undefined, cwd: r.cwd ?? undefined, peer: r.peer ?? undefined, private: r.private === 1 || undefined })),
+    filed: Object.fromEntries(filed.map((r) => [r.session_id, { folderId: r.folder_id, pos: r.pos }])),
+  };
+}
+
+export function insertFolder(f: Folder, pos: number): void {
+  db.prepare("INSERT INTO folders (id, name, parent_id, pos) VALUES (?, ?, ?, ?)").run(f.id, f.name, f.parentId ?? null, pos);
+}
+
+export function updateFolder(f: Folder): void {
+  db.prepare("UPDATE folders SET name = ?, cwd = ?, peer = ?, private = ? WHERE id = ?").run(f.name, f.cwd ?? null, f.peer ?? null, f.private ? 1 : 0, f.id);
+}
+
+export function deleteFolder(id: string): void {
+  db.prepare("DELETE FROM folders WHERE id = ?").run(id);
+}
+
+/** These folders, in this order, are what `parentId` holds. */
+export function placeFolders(parentId: string | null, ids: string[]): void {
+  const q = db.prepare("UPDATE folders SET parent_id = ?, pos = ? WHERE id = ?");
+  db.transaction(() => ids.forEach((id, i) => q.run(parentId, i, id)))();
+}
+
+export function placeSessions(folderId: string, ids: string[]): void {
+  const q = db.prepare("INSERT INTO filed (session_id, folder_id, pos) VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET folder_id = excluded.folder_id, pos = excluded.pos");
+  db.transaction(() => ids.forEach((id, i) => q.run(id, folderId, i)))();
+}
+
+export function unfile(ids: string[]): void {
+  const q = db.prepare("DELETE FROM filed WHERE session_id = ?");
+  db.transaction(() => ids.forEach((id) => q.run(id)))();
+}
+
+/** This machine's sessions in a folder that you have not closed for good. */
+export function filedSessions(): Session[] {
+  return (db.prepare("SELECT s.* FROM sessions s JOIN filed f ON f.session_id = s.id WHERE s.dismissed_at IS NULL").all() as SessionRow[]).map(rowToSession);
+}
+
 // ---- topics ----
 
-export interface TopicRow { id: string; name: string; brief: string; created_at: number; updated_at: number; closed_at: number | null }
+export interface TopicRow{ id: string; name: string; brief: string; created_at: number; updated_at: number; closed_at: number | null }
 export interface TopicNoteRow { id: string; topic_id: string; text: string; ts: number; expires_at: number | null }
 export interface TopicSuggestionRow { topic_id: string; session_id: string; reason: string; ts: number; dismissed_at: number | null }
 

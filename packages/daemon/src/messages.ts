@@ -7,8 +7,13 @@
 // that machine: it delivers only to its own sessions, and it names the sender's machine from the
 // link the request came in on, never from the request. Coordinators neither send nor receive:
 // they speak for the user, and their own tools say when.
-import { isClaudeSession, type Session } from "@henry/shared";
+//
+// Your folders (folders.ts) say who is near whom, and a private one is a wall: messages cross it in
+// neither direction, whichever machine they come from. Each machine goes by its own folders.
+import { folderDistance, folderOf, folderPath, isClaudeSession, lineage, mayTalk, type FolderTree, type Session } from "@henry/shared";
+import { config } from "./config";
 import * as federation from "./federation";
+import * as folders from "./folders";
 import * as mail from "./mail";
 import { activityPhrase, type CallContext, type ToolDef } from "./mcp";
 import { localHost, sessions } from "./sessions";
@@ -24,9 +29,11 @@ export interface Deps {
   peerSessions(): Session[];
   /** This machine's name as its own sessions are labelled. */
   me(): string;
+  folders(): FolderTree;
 }
 
 const real: Deps = {
+  folders: () => folders.tree(),
   local: () => sessions.list(),
   peerSessions: () => federation.peerSessions(),
   me: () => localHost(),
@@ -35,6 +42,7 @@ let deps = real;
 
 export function setDepsForTests(d: Partial<Deps> | null): void {
   deps = d ? { ...real, ...d } : real;
+  told.clear();
 }
 
 const reachable = (s: Session) => s.status === "running" && isClaudeSession(s) && !s.coordinator;
@@ -48,16 +56,43 @@ function caller(ctx: CallContext): Session {
 
 const tag = (s: Session) => `"${s.title}" [${s.id.slice(0, 8)}]`;
 
+// ---- who is near ----
+
+/** Sessions this close are ones a session is told of: its own folder, the one above, the ones inside. */
+const NEAR = 1;
+const MAX_NEAR = 8;
+/** What each session was last told, so it is told again only when the folder or who is in it changes. */
+const told = new Map<string, string>();
+
+/** For a prompt's context: the folder the session is in and who is beside it. Titles move all day
+ * and are not a change. Nothing for a session alone in its folder, or with no tools to use it. */
+export function neighbours(id: string): string | undefined {
+  const me = deps.local().find((s) => s.id === id);
+  if (!me || me.coordinator || me.command === "external" || !config.mcp.enabled || !config.mcp.sessions) return undefined;
+  const tree = deps.folders();
+  const mine = folderOf(tree, id);
+  const near = !mine ? [] : [...deps.local(), ...deps.peerSessions()]
+    .filter((s) => s.id !== id && reachable(s) && mayTalk(tree, id, s.id) && folderDistance(tree, id, s.id) <= NEAR)
+    .sort((a, b) => folderDistance(tree, id, a.id) - folderDistance(tree, id, b.id));
+  const key = near.length ? [mine!.id, ...near.map((s) => s.id).sort()].join() : "";
+  if ((told.get(id) ?? "") === key) return undefined;
+  told.set(id, key);
+  if (!near.length) return undefined;
+  const list = near.slice(0, MAX_NEAR).map((s) => `${tag(s)}${folderOf(tree, s.id) === mine ? "" : ` in "${folderPath(tree, folderOf(tree, s.id))}"`}`);
+  const more = near.length > MAX_NEAR ? `, and ${near.length - MAX_NEAR} more` : "";
+  return `[Henry, background, not a request] The user keeps this session in the folder "${folderPath(tree, mine)}", near: ${list.join(", ")}${more}. Those are the ones to ask with henry_message if your work meets theirs.`;
+}
+
 // ---- henry_sessions ----
 
 export const sessionsTool: ToolDef = {
   name: "henry_sessions",
   description:
-    "The Claude Code sessions you can message with henry_message, on this machine and on machines paired with it: title, id, machine, working directory and whether they are working or waiting.",
+    "The Claude Code sessions you can message with henry_message, on this machine and on machines paired with it, nearest first in the user's folders: title, id, machine, working directory and whether they are working or waiting.",
   inputSchema: {
     type: "object",
     properties: {
-      filter: { type: "string", description: "Only sessions whose title, machine or folder contains this." },
+      filter: { type: "string", description: "Only sessions whose title, machine, directory or folder contains this; looks everywhere, not only near you." },
     },
   },
   run: async (args, ctx) => directory(typeof args.filter === "string" ? args.filter : "", ctx),
@@ -67,13 +102,22 @@ export function directory(filter: string, ctx: CallContext, now = Date.now()): s
   const me = caller(ctx);
   const here = deps.me();
   const want = filter.trim().toLowerCase();
-  const all = [...deps.local().map((s) => ({ s, on: here })), ...deps.peerSessions().map((s) => ({ s, on: s.peer ?? "?" }))]
-    .filter(({ s }) => s.id !== me.id && reachable(s))
-    .filter(({ s, on }) => !want || [s.title, on, s.cwd].some((v) => v.toLowerCase().includes(want)));
-  const head = `You are ${tag(me)} on ${here}.`;
-  if (!all.length) return `${head} No other session ${want ? `matches "${filter.trim()}"` : "is running"}.`;
-  const lines = all.slice(0, MAX_LISTED).map(({ s, on }) => `- ${tag(s)} on ${on}${on === here ? " (this machine)" : ""} · ${s.cwd} · ${activityPhrase(s, now)}`);
+  const tree = deps.folders();
+  const mine = folderOf(tree, me.id);
+  const path = (id: string) => folderPath(tree, folderOf(tree, id));
+  const found = [...deps.local().map((s) => ({ s, on: here })), ...deps.peerSessions().map((s) => ({ s, on: s.peer ?? "?" }))]
+    .filter(({ s }) => s.id !== me.id && reachable(s) && mayTalk(tree, me.id, s.id))
+    .map((x) => ({ ...x, folder: path(x.s.id), far: folderDistance(tree, me.id, x.s.id) }))
+    .filter(({ s, on, folder }) => !want || [s.title, on, s.cwd, folder].some((v) => v.toLowerCase().includes(want)))
+    .sort((a, b) => (a.far === b.far ? 0 : a.far - b.far));
+  const head = `You are ${tag(me)} on ${here}${mine ? `, in the user's folder "${path(me.id)}"` : ""}.${lineage(tree, mine).some((f) => f.private) ? " The folder is private: only sessions inside it can be messaged." : ""}`;
+  if (!found.length) return `${head} No other session ${want ? `matches "${filter.trim()}"` : "is running"}.`;
+  // Those under another top folder, or in none, are counted rather than listed until asked for.
+  const related = found.filter((x) => x.far !== Infinity);
+  const all = want || !related.length ? found : related;
+  const lines = all.slice(0, MAX_LISTED).map(({ s, on, folder }) => `- ${tag(s)} on ${on}${on === here ? " (this machine)" : ""}${folder ? ` · in "${folder}"` : ""} · ${s.cwd} · ${activityPhrase(s, now)}`);
   if (all.length > MAX_LISTED) lines.push(`(${all.length - MAX_LISTED} more; narrow it with filter)`);
+  if (all.length < found.length) lines.push(`(${found.length - all.length} more outside "${lineage(tree, mine)[0]!.name}"; find them with filter)`);
   return [head, ...lines].join("\n");
 }
 
@@ -94,13 +138,15 @@ export const messageTool: ToolDef = {
   run: (args, ctx) => send(args, ctx),
 };
 
+const WALLED = "a private folder of the user's is between you and that session, so messages do not pass; only the user can change that";
+
 /** Exact title or id prefix, never a guess: a message to the wrong session is worse than none. */
 function recipient(raw: string, me: Session): { s: Session; on?: string } | string {
   const want = raw.trim().replace(/^\[(.*)\]$/, "$1").toLowerCase();
   const pool = [...deps.local(), ...deps.peerSessions()].filter((s) => s.id !== me.id && reachable(s));
   const byId = want.length >= 4 ? pool.filter((s) => s.id.toLowerCase().startsWith(want)) : [];
   const hits = byId.length ? byId : pool.filter((s) => s.title.toLowerCase() === want);
-  if (hits.length === 1) return { s: hits[0]!, on: hits[0]!.peer };
+  if (hits.length === 1) return mayTalk(deps.folders(), me.id, hits[0]!.id) ? { s: hits[0]!, on: hits[0]!.peer } : WALLED;
   if (hits.length > 1) return `"${raw}" names ${hits.length} sessions (${hits.slice(0, 5).map((s) => `${tag(s)} on ${s.peer ?? deps.me()}`).join(", ")}); give the id`;
   return `no running session "${raw}" to message; henry_sessions lists them`;
 }
@@ -150,6 +196,7 @@ export function fromPeer(machine: string, b: { from?: unknown; fromTitle?: unkno
   if (!from || typeof b.to !== "string" || typeof b.text !== "string") return { ok: false, reason: "from, to and text" };
   const to = deps.local().find((s) => s.id === b.to);
   if (!to || !reachable(to)) return { ok: false, reason: "no such session running here to message" };
+  if (!mayTalk(deps.folders(), from, to.id)) return { ok: false, reason: WALLED };
   const body = relaySafe(b.text, MAX_MESSAGE);
   if (!body) return { ok: false, reason: "nothing to say" };
   const seen = deps.peerSessions().find((s) => s.id === from && s.peer === machine);

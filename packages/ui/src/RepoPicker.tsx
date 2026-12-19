@@ -2,7 +2,7 @@
 // plain folder under reposRoot) as a Claude session, then the same and ~ as a plain terminal;
 // a typed path offers both.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RepoPickerEntry, SessionKind } from "@henry/shared";
+import type { Folder, RepoPickerEntry, SessionKind } from "@henry/shared";
 import { baseName } from "./platform";
 import { hueText, nameHue } from "./theme";
 import { createSession, useStore } from "./ws";
@@ -68,7 +68,8 @@ function buildRows(repos: RepoPickerEntry[], preferred: string, query: string): 
   return matched.map((row, i) => ({ row, i, r: rank(row) })).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.row);
 }
 
-export function RepoPicker({ onClose }: { onClose: () => void }) {
+/** `folder`: the new session is kept there. `onChoose`: only a directory is wanted, and no session starts. */
+export function RepoPicker({ onClose, folder, onChoose }: { onClose: () => void; folder?: Folder; onChoose?: (cwd: string, peer?: string) => void }) {
   // Start on the repo of the session you are in; fall back to the configured default.
   const activeSession = useStore((s) => s.sessions.find((x) => x.id === s.activeSessionId));
   const defaultRepo = useStore((s) => s.config?.defaultRepo ?? "");
@@ -96,7 +97,7 @@ export function RepoPicker({ onClose }: { onClose: () => void }) {
     };
   }, [onPeer]);
 
-  const rows = useMemo(() => buildRows(repos, preferred, query), [repos, preferred, query]);
+  const rows = useMemo(() => buildRows(repos, preferred, query).filter((r) => !onChoose || r.kind === "claude"), [repos, preferred, query, !onChoose]);
   const sel = Math.min(index, Math.max(rows.length - 1, 0));
 
   useEffect(() => {
@@ -105,7 +106,8 @@ export function RepoPicker({ onClose }: { onClose: () => void }) {
 
   const open = (row: Row | undefined) => {
     if (!row) return;
-    createSession(row.path, undefined, row.kind, onPeer);
+    if (onChoose) onChoose(row.path, onPeer);
+    else void createSession(row.path, undefined, row.kind, onPeer, folder?.id);
     onClose();
   };
 
@@ -128,6 +130,7 @@ export function RepoPicker({ onClose }: { onClose: () => void }) {
     // so a tap is a first-class press, not a synthesised echo of one.
     <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
+        {folder && <div className="picker-for">{onChoose ? <>new sessions in <b>{folder.name}</b> start in</> : <>new session in the folder <b>{folder.name}</b></>}</div>}
         {machines.length > 0 && (
           <div className="picker-machines" role="radiogroup" aria-label="machine">
             <span className="hint">on</span>
@@ -157,9 +160,9 @@ export function RepoPicker({ onClose }: { onClose: () => void }) {
             <div key={r.key} className={"row" + (i === sel ? " sel" : "")}
               onPointerEnter={(e) => e.pointerType === "mouse" && setIndex(i)} onClick={() => open(r)}>
               <span>
-                <span className={"kind " + r.kind}>{r.kind === "claude" ? "✦" : "$"}</span>
+                {!onChoose && <span className={"kind " + r.kind}>{r.kind === "claude" ? "✦" : "$"}</span>}
                 {r.name ? <><span style={{ color: hueText(nameHue(r.name)) }}>{r.name}</span>{r.label.slice(r.name.length)}</> : r.label}
-                <span className="kind-word">{r.kind === "claude" ? "claude" : "terminal"}</span>
+                {!onChoose && <span className="kind-word">{r.kind === "claude" ? "claude" : "terminal"}</span>}
               </span>
               <span className="path">{r.path}</span>
             </div>

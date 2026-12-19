@@ -1,4 +1,5 @@
 // WebSocket protocol (/ws) and REST shapes. Every frame is one JSON object with a `type`.
+import type { FolderTree } from "./folders";
 import type { Attention, Flag, HenryConfig, HenryEvent, Mail, Notice, PeerStatus, RepoState, Session, SessionKind, SessionUsage, TalkSay, Topic, Usage } from "./types";
 
 export type ClientMessage =
@@ -33,8 +34,23 @@ export type ClientMessage =
       requestId?: string;
       /** Start it on a paired machine (PeerStatus.name) instead of here. */
       peer?: string;
+      /** The folder to keep it in, of the daemon this window is attached to. */
+      folderId?: string;
     }
   | { type: "session:kill"; sessionId: string }
+  /** Start an exited session again in its own row: the same conversation, or a fresh shell in the
+   * same directory. This daemon's own sessions only. */
+  | { type: "session:resume"; sessionId: string }
+  /** Folders belong to the daemon the window is attached to, whichever machine a session runs on.
+   * `id` is made by the window. `before` is the sibling to go before; absent, it goes last. */
+  | { type: "folder:create"; id: string; name: string; parentId?: string }
+  /** `cwd` null forgets it; `peer` is the machine it is on and goes with it. */
+  | { type: "folder:update"; folderId: string; name?: string; private?: boolean; cwd?: string | null; peer?: string }
+  | { type: "folder:move"; folderId: string; parentId: string | null; before?: string }
+  /** What is in it moves up to the folder it was in. */
+  | { type: "folder:delete"; folderId: string }
+  /** Keep a session in a folder, or in none (null). */
+  | { type: "folder:file"; sessionId: string; folderId: string | null; before?: string }
   /** End a Claude session's process and start it again on the same conversation, in the same tab
    * and permission mode (sleep.ts restart): new MCP tools, settings and CLAUDE.md are read again. */
   | { type: "session:restart"; sessionId: string }
@@ -74,6 +90,8 @@ export interface StateMessage {
   attention: Attention[];
   /** Open topics: this machine's, and to a window each connected peer's too, tagged `peer`. */
   topics?: Topic[];
+  /** This daemon's folders, for its windows; a peer is never sent them. */
+  folders?: FolderTree;
   usage: Usage;
   config: HenryConfig;
   /** No `reposRoot` in ~/.henry/config.json yet: the UI asks for it before anything else. */
@@ -112,6 +130,8 @@ export type ServerMessage =
   | { type: "usage:session"; sessionId: string; usage: SessionUsage; updatedAt: number }
   /** The whole list: a handful of rows, changed by hand or by a coordinator. */
   | { type: "topics:update"; topics: Topic[] }
+  /** The whole tree, to windows only. */
+  | { type: "folders:update"; folders: FolderTree }
   | { type: "repo:diff"; sessionId: string; repoPath: string; diff: string; baseline: string }
   /** ui/dist was rebuilt; windows served from the daemon reload themselves. */
   | { type: "ui:build"; build: string }
