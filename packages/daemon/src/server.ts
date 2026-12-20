@@ -411,7 +411,8 @@ async function handleMessage(client: Client, msg: ClientMessage): Promise<void> 
       return;
     }
     case "state:request":
-      client.send({ type: "state", ...buildState() });
+      // A peer gets what the link first gave it, never the config or another machine's rows.
+      client.send({ type: "state", ...(client.fromPeer ? peerState() : buildState()) } as ServerMessage);
       return;
   }
 }
@@ -451,10 +452,14 @@ async function notesApi(req: Request, url: URL): Promise<Response> {
     return text === undefined ? json({ error: "no copy from that day" }, 404) : json({ text });
   }
   if (req.method === "GET") return json({ pages: notes.pages() });
-  const b = ((await readJson(req)) ?? {}) as { id?: unknown; text?: unknown; base?: unknown };
+  const b = ((await readJson(req)) ?? {}) as { id?: unknown; text?: unknown; base?: unknown; keep?: unknown };
   if (req.method !== "POST" || typeof b.id !== "string" || typeof b.text !== "string" || typeof b.base !== "string") return json({ error: "POST id, text and base" }, 400);
-  const r = notes.save(b.id, b.text, b.base);
-  return json(r, r.ok ? 200 : r.status);
+  try {
+    const r = notes.save(b.id, b.text, b.base, b.keep === true);
+    return json(r, r.ok ? 200 : r.status);
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
 }
 
 /** A session started in a folder goes there; one whose folder went meanwhile is simply in none. */

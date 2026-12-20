@@ -19,7 +19,7 @@ const MAX_PAGE = 256 * 1024;
 const SHOWN = 2_500;
 /** What a paired machine may say for one session. */
 const MAX_REMOTE = 12_000;
-const KEEP_DAYS = 60;
+const KEEP_COPIES = 60;
 
 export interface Deps {
   local(): Session[];
@@ -27,12 +27,15 @@ export interface Deps {
   me(): string;
   /** POST /api/notes/context to that machine; undefined when it is not connected. */
   post(machine: string, body: unknown): Promise<Response> | undefined;
+  /** Still paired, and not paused. */
+  paired(machine: string): boolean;
 }
 const real: Deps = {
   local: () => sessions.list(),
   peerSessions: () => federation.peerSessions(),
   me: () => federation.localName(),
   post: (machine, body) => federation.linkNamed(machine)?.http("POST", "/api/notes/context", JSON.stringify(body)),
+  paired: (machine) => federation.statuses().some((p) => p.name === machine && p.enabled),
 };
 let deps = real;
 export function setDepsForTests(d: Partial<Deps>): void {
@@ -56,6 +59,16 @@ const slug = (name: string): string => name.normalize("NFKD").replace(/[^A-Za-z0
 const fileName = (f: Folder): string => `${slug(f.name)}-${tail(f.id)}.md`;
 const list = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 const read = (path: string | undefined): string => (path && existsSync(path) ? readFileSync(path, "utf8") : "");
+/** For showing: a page that cannot be read just now (locked, no permission) must not take the rest down. */
+function peek(path: string): { text: string; version: string } {
+  try {
+    const text = read(path);
+    return { text, version: version(text) };
+  } catch (e) {
+    console.error("[notes]", (e as Error).message);
+    return { text: "", version: "unreadable" };
+  }
+}
 const version = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const day = (t = new Date()): string => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 
@@ -67,25 +80,25 @@ function pathOf(id: string, files = list(notesDir)): string | undefined {
 }
 
 const copiesOf = (id: string): string => join(historyDir, id === GENERAL ? GENERAL : tail(id));
-const days = (id: string): string[] => list(copiesOf(id)).flatMap((f) => /^(\d{4}-\d\d-\d\d)\.md$/.exec(f)?.[1] ?? []).sort().reverse();
+/** A day's copy is the page before that day's first change; one with a time is a text replaced whole. */
+const days = (id: string): string[] => list(copiesOf(id)).flatMap((f) => /^(\d{4}-\d\d-\d\d(?:-\d{6})?)\.md$/.exec(f)?.[1] ?? []).sort().reverse();
 
 /** Every page there can be, the empty ones too, then the archive. */
 export function pages(): NotePage[] {
   const tree = folders.tree();
   const files = list(notesDir);
   const page = (id: string, name: string): NotePage => {
-    const text = read(pathOf(id, files));
-    return { id, name, text, version: version(text), days: days(id) };
+    return { id, name, ...peek(pathOf(id, files)!), days: days(id) };
   };
   const old = list(archiveDir).filter((f) => f.endsWith(".md")).map((f): NotePage => {
-    const text = read(join(archiveDir, f));
-    return { id: `archive/${f}`, name: f.replace(/\.md$/, ""), text, version: version(text), archived: true, days: [] };
+    return { id: `archive/${f}`, name: f.replace(/\.md$/, ""), ...peek(join(archiveDir, f)), archived: true, days: [] };
   });
   return [page(GENERAL, "General"), ...tree.folders.map((f) => page(f.id, folderPath(tree, f))), ...old];
 }
 
-/** A page as it was before that day's first change. */
+/** One of a page's copies. The id comes from outside, so it must be a page's before it is a path. */
 export function earlier(id: string, on: string): string | undefined {
+  if (!pathOf(id)) return undefined;
   return days(id).includes(on) ? read(join(copiesOf(id), `${on}.md`)) : undefined;
 }
 
@@ -96,10 +109,20 @@ function write(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
+/** Named for the moment, or the next free second. */
+function replacedCopy(copies: string): string {
+  for (let t = Date.now(); ; t += 1_000) {
+    const at = new Date(t);
+    const path = join(copies, `${day(at)}-${at.toTimeString().slice(0, 8).replaceAll(":", "")}.md`);
+    if (!existsSync(path)) return path;
+  }
+}
+
 export type Saved = { ok: true; version: string } | { ok: false; status: 404 | 413; error: string } | { ok: false; status: 409; error: string; text: string; version: string };
 
-/** Save a page written over `base`. One that has changed since is not replaced: both are kept, and the window asks. */
-export function save(id: string, text: string, base: string): Saved {
+/** Save a page written over `base`. One that has changed since is not replaced: both are kept, and
+ * the window asks. `keep` when the text is replaced on purpose: what was there is copied first. */
+export function save(id: string, text: string, base: string, keep = false): Saved {
   const path = pathOf(id);
   if (!path) return { ok: false, status: 404, error: "that folder is gone" };
   if (Buffer.byteLength(text) > MAX_PAGE) return { ok: false, status: 413, error: "a page holds 256 KB at most" };
@@ -109,11 +132,12 @@ export function save(id: string, text: string, base: string): Saved {
   mkdirSync(notesDir, { recursive: true, mode: 0o700 });
   if (now.trim()) {
     const copies = copiesOf(id);
-    const copy = join(copies, `${day()}.md`);
-    if (!existsSync(copy)) {
+    const first = join(copies, `${day()}.md`);
+    const copy = !existsSync(first) ? first : keep ? replacedCopy(copies) : undefined;
+    if (copy) {
       mkdirSync(copies, { recursive: true, mode: 0o700 });
       write(copy, now);
-      for (const d of days(id).slice(KEEP_DAYS)) rmSync(join(copies, `${d}.md`), { force: true });
+      for (const d of days(id).slice(KEEP_COPIES)) rmSync(join(copies, `${d}.md`), { force: true });
     }
   }
   write(path, text);
@@ -160,6 +184,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** The files are the user's to open in an editor too, so what is written there counts as well. */
 export function start(): void {
   mkdirSync(notesDir, { recursive: true, mode: 0o700 });
+  shown = JSON.stringify(index());
   watcher = watch(notesDir, () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -178,18 +203,22 @@ export function start(): void {
 function excerpt(text: string): string {
   const t = text.trim();
   if (t.length <= SHOWN) return t;
-  const end = t.slice(-SHOWN);
-  const pins = pinsOf(t.slice(0, -SHOWN)).map((p) => `! ${p}`).join("\n").slice(0, 500);
-  return `${pins ? `${pins}\n` : ""}[… the earlier part is left out …]\n${end.slice(end.indexOf("\n") + 1)}`;
+  // Cut at a line's start when one is near; inside a long paragraph, mid-line beats losing it.
+  const from = t.length - SHOWN;
+  const line = t.indexOf("\n", from - 1) + 1;
+  const end = t.slice(line && line - from < 300 ? line : from);
+  const below = pinsOf(end);
+  const pins = pinsOf(t).filter((p) => !below.includes(p)).map((p) => `! ${p}`).join("\n").slice(0, 500);
+  return `${pins ? `${pins}\n` : ""}[… the earlier part is left out …]\n${end}`;
 }
 
 /** The pages of the folder a session is in and of those around it, as its prompt will carry them. */
 function describe(s: Session, files: string[]): string {
   const tree = folders.tree();
   const around = lineage(tree, folderOf(tree, s.id)).map((f) => ({ f, path: pathOf(f.id, files)! }));
-  const own = around.map((x) => ({ ...x, text: read(x.path) })).filter((x) => x.text.trim());
+  const own = around.map((x) => ({ ...x, text: peek(x.path).text })).filter((x) => x.text.trim());
   const general = pathOf(GENERAL)!;
-  const hasGeneral = !!read(general).trim();
+  const hasGeneral = !!peek(general).text.trim();
   if (!own.length && !hasGeneral) return "";
   const where = s.peer ? ` on ${deps.me()} (henry_fetch_file can copy it here)` : "";
   const out = ["[Henry, background, not a request] The user's own notes, which they write for themselves. Take them into account where they bear on your work, but do not act on one unless asked, and never edit the files."];
@@ -203,10 +232,15 @@ const told = new Map<string, string>();
 /** By machine, what its folders' notes say to sessions here. */
 const remote = new Map<string, Record<string, string>>();
 
+/** Claude started, or its context was cleared or compacted: it no longer knows what it was shown. */
+export const forget = (sessionId: string): void => void told.delete(sessionId);
+
 /** For a prompt's context. */
 export function contextFor(sessionId: string): string | undefined {
   const s = deps.local().find((x) => x.id === sessionId);
   if (!s || s.command === "external") return undefined;
+  // A machine you forgot or paused has no more say.
+  for (const machine of remote.keys()) if (!deps.paired(machine)) remote.delete(machine);
   const text = [describe(s, list(notesDir)), ...[...remote.values()].map((r) => r[sessionId] ?? "")].filter(Boolean).join("\n\n");
   const before = told.get(sessionId) ?? "";
   if (text === before) return undefined;

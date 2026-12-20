@@ -671,6 +671,14 @@ describe("two daemons", () => {
     const asAlpha = await rawPeer((await fedStatus(alpha)).peers.find((p) => p.name === "beta")!.url!, alphaId, "alpha");
     asAlpha.send({ type: "http", id: "n1", method: "GET", path: "/api/notes" });
     expect(((await asAlpha.next("http:res", 5000)) as { status: number }).status).toBe(403);
+    // Asking for the state again gives a peer what it was given first: no config, folders or notes.
+    asAlpha.send({ type: "state:request" });
+    asAlpha.send({ type: "state:request" });
+    for (let i = 0; i < 3; i++) {
+      const given = await asAlpha.next("state", 5000);
+      expect(given).toBeDefined();
+      for (const key of ["config", "folders", "notes", "peers"]) expect(given).not.toHaveProperty(key);
+    }
     asAlpha.close();
     expect((await post(beta, "/api/notes/context", { notes: { [betaSession]: "x" } })).status).toBe(403);
     wa.close();

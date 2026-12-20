@@ -1,17 +1,19 @@
 // Your notes, over whatever you were doing: ⌘O, type, Esc. One page per folder and a general one;
 // it opens on the folder of the session in view, with the cursor on a fresh last line.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { folderOf, GENERAL, type NotePage } from "@henry/shared";
-import { editNote, fresh, loadNotes, saveAllNotes, settleNote, useNotes } from "./noteStore";
-import { isMac, isNotesKey } from "./platform";
+import { editNote, fresh, loadNotes, restoreNote, saveAllNotes, settleNote, syncNotes, useNotes, useStuckNote } from "./noteStore";
+import { CLOSE_NOTES, notesOpen, OPEN_NOTES } from "./notesKeys";
+import { isMac } from "./platform";
+import { onMenu } from "./shell";
 import { getState, useStore, type UiState } from "./ws";
 
-const OPEN = "henry:notes";
 const KEY = isMac ? "⌘O" : "Alt+O";
 
 /** Open a page, or with none the one for what is in view. */
 export function openNotes(id?: string): void {
-  window.dispatchEvent(new CustomEvent(OPEN, { detail: id }));
+  window.dispatchEvent(new CustomEvent(OPEN_NOTES, { detail: id }));
 }
 
 const here = (s: UiState): string => (s.activeSessionId && folderOf(s.folders, s.activeSessionId)?.id) || GENERAL;
@@ -28,9 +30,11 @@ export function NotesButton() {
   const id = useStore(here);
   const name = useStore((s) => s.folders.folders.find((f) => f.id === id)?.name);
   const some = useStore((s) => !!s.notes[id]);
+  const stuck = useStuckNote();
   return (
-    <button className={"topbar-btn notes-btn" + (some ? " some" : "")} onClick={() => openNotes()} title={`your notes${name ? ` on ${name}` : ""} (${KEY})`}>
-      <NotesIcon /> notes{name && <span className="on">{name}</span>}
+    <button className={"topbar-btn notes-btn" + (some ? " some" : "") + (stuck ? " stuck" : "")} onClick={() => openNotes(stuck)}
+      title={stuck ? "something you wrote is not saved yet: click to see" : `your notes${name ? ` on ${name}` : ""} (${KEY})`}>
+      <NotesIcon /> {stuck ? "not saved" : "notes"}{name && <span className="on">{name}</span>}
     </button>
   );
 }
@@ -40,36 +44,35 @@ export function NotesHost() {
   const [page, setPage] = useState<string | null>(null);
   const back = useRef<Element | null>(null);
   const connected = useStore((s) => s.connected);
+  const gone = useStore((s) => s.hydrated && page !== null && page !== GENERAL && !page.startsWith("archive/") && !s.folders.folders.some((f) => f.id === page));
 
   useEffect(() => {
-    if (!connected) return;
-    void loadNotes();
-    saveAllNotes();
+    if (connected) void syncNotes();
   }, [connected]);
+  useEffect(() => {
+    if (gone) setPage(GENERAL);
+  }, [gone]);
 
   useEffect(() => {
     const open = (id?: string) => {
       void loadNotes();
-      setPage((was) => {
-        if (was === null) back.current = document.activeElement;
-        return id ?? here(getState());
-      });
+      if (!notesOpen()) back.current = document.activeElement;
+      // At once, not at React's next turn: the very next key is meant for the page, and iOS raises
+      // its keyboard only for a box focused within the tap.
+      flushSync(() => setPage(id ?? here(getState())));
     };
-    const onOpen = (e: Event) => open((e as CustomEvent<string | undefined>).detail);
-    const onKey = (e: KeyboardEvent) => {
-      if (!isNotesKey(e)) return;
-      e.preventDefault();
-      if (e.repeat) return;
-      if (document.querySelector(".notes-bg")) setPage(null);
-      else open();
-    };
-    window.addEventListener(OPEN, onOpen);
-    window.addEventListener("keydown", onKey, true);
+    const onOpen = (e: Event) => open((e as CustomEvent<string | null>).detail ?? undefined);
+    const close = () => flushSync(() => setPage(null));
+    window.addEventListener(OPEN_NOTES, onOpen);
+    window.addEventListener(CLOSE_NOTES, close);
     window.addEventListener("pagehide", saveAllNotes);
+    // The native menu's own key opens the session picker, which would be behind the notes.
+    const offMenu = onMenu("new-session", close);
     return () => {
-      window.removeEventListener(OPEN, onOpen);
-      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener(OPEN_NOTES, onOpen);
+      window.removeEventListener(CLOSE_NOTES, close);
       window.removeEventListener("pagehide", saveAllNotes);
+      offMenu();
     };
   }, []);
 
@@ -87,25 +90,20 @@ export function NotesHost() {
 function NotesModal({ page, onPage, onClose }: { page: string; onPage: (id: string) => void; onClose: () => void }) {
   const { pages, stateOf } = useNotes();
   const [find, setFind] = useState("");
-  const [old, setOld] = useState<{ day: string; text: string } | null>(null);
+  const [picked, setOld] = useState<Old | null>(null);
+  // A copy that arrived after you moved to another page is not that page's.
+  const old = picked?.id === page ? picked : null;
+  const box = useRef<HTMLTextAreaElement>(null);
   const home = useStore(here);
   const folders = useStore((s) => s.folders);
   useEffect(() => setOld(null), [page]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      e.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const open = pages?.find((p) => p.id === page);
   const nameOf = (id: string) => pages?.find((p) => p.id === id)?.name ?? (id === GENERAL ? "General" : folders.folders.find((f) => f.id === id)?.name ?? "notes");
   const go = (id: string) => {
     setFind("");
     onPage(id);
+    if (id === page) box.current?.focus();
   };
   const hits = useMemo(() => {
     const want = find.trim().toLowerCase();
@@ -124,25 +122,29 @@ function NotesModal({ page, onPage, onClose }: { page: string; onPage: (id: stri
           <input className="picker-input" placeholder="search every page" spellCheck={false} value={find} onChange={(e) => setFind(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(hits[0].p.id); }} />
         </div>
-        {find.trim() ? (
+        {!!find.trim() && (
           <div className="list">
             {hits.slice(0, 200).map(({ p, line }, i) => (
               <div key={i} className={"row" + (i === 0 ? " sel" : "")} onClick={() => go(p.id)}><span>{line.trim()}</span><span className="path">{p.archived ? "archive: " : ""}{p.name}</span></div>
             ))}
             {!hits.length && <div className="notes-none">nothing in your notes says that</div>}
           </div>
-        ) : old ? (
-          <textarea className="notes-page" readOnly value={old.text} aria-label={`${nameOf(page)}, before ${old.day}`} />
-        ) : open?.archived ? (
-          <textarea className="notes-page" readOnly value={open.text} aria-label={`${open.name}, archived`} />
-        ) : (
-          <Page key={page} id={page} name={nameOf(page)} />
         )}
+        {/* Out of sight under a search rather than gone, so that clearing the search leaves the keyboard there. */}
+        <div className="notes-body" style={find.trim() ? { display: "none" } : undefined}>
+          {old ? (
+            <textarea className="notes-page" readOnly value={old.text} aria-label={`${nameOf(page)}, ${when(old.day)}`} />
+          ) : open?.archived ? (
+            <textarea className="notes-page" readOnly value={open.text} aria-label={`${open.name}, archived`} />
+          ) : (
+            <Page key={page} id={page} name={nameOf(page)} box={box} />
+          )}
+        </div>
         <div className="foot hint">
           {old ? (
             <span>
-              as it was before {old.day}'s first change{" "}
-              <button onClick={() => { editNote(page, old.text); setOld(null); }}>bring this back</button> <button onClick={() => setOld(null)}>leave it</button>
+              as it was {when(old.day)}{" "}
+              <button onClick={() => { void restoreNote(page, old.text); setOld(null); }}>bring this back</button> <button onClick={() => setOld(null)}>leave it</button>
             </span>
           ) : open?.archived ? (
             <span>kept from a folder you deleted; read only</span>
@@ -168,29 +170,37 @@ function NotesModal({ page, onPage, onClose }: { page: string; onPage: (id: stri
   );
 }
 
-function Earlier({ page, onPick }: { page: NotePage; onPick: (old: { day: string; text: string }) => void }) {
+interface Old {
+  id: string;
+  day: string;
+  text: string;
+}
+
+/** A copy's name: a day, before its first change, or the moment its text was replaced whole. */
+const when = (copy: string): string => (copy.length > 10 ? `on ${copy.slice(0, 10)} at ${copy.slice(11, 13)}:${copy.slice(13, 15)}` : `before ${copy}`);
+
+function Earlier({ page, onPick }: { page: NotePage; onPick: (old: Old) => void }) {
   const pick = async (day: string) => {
     const r = await fetch(`/api/notes/earlier?${new URLSearchParams({ id: page.id, day })}`).catch(() => undefined);
-    if (r?.ok) onPick({ day, text: ((await r.json()) as { text: string }).text });
+    if (r?.ok) onPick({ id: page.id, day, text: ((await r.json()) as { text: string }).text });
   };
   return (
     <select value="" aria-label="earlier copies" onChange={(e) => void pick(e.target.value)}>
       <option value="" disabled>earlier…</option>
-      {page.days.map((d) => <option key={d} value={d}>{d}</option>)}
+      {page.days.map((d) => <option key={d} value={d}>{when(d)}</option>)}
     </select>
   );
 }
 
-function Page({ id, name }: { id: string; name: string }) {
+function Page({ id, name, box }: { id: string; name: string; box: RefObject<HTMLTextAreaElement> }) {
   const { textOf } = useNotes();
   const kept = textOf(id);
-  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => box.current!.focus(), []);
   // The box owns the text while you type; it is set only when the page turns out to say otherwise.
   useLayoutEffect(() => {
     const el = box.current!;
-    el.focus();
-    if (kept !== undefined && kept !== el.value && fresh(kept) !== el.value) el.value = fresh(kept);
-    else if (kept !== undefined && el.value) return;
+    if (kept === undefined || kept === el.value || fresh(kept) === el.value) return;
+    el.value = el.value ? kept : fresh(kept); // mid-sentence, no line break of ours
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
   }, [kept]);

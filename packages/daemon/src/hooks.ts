@@ -132,6 +132,7 @@ function ingestHookInner(body: HookBody): IngestResult {
     return {};
   }
 
+  if (hookEvent === "SessionStart") notes.forget(session.id);
   const toolName = str(payload.tool_name);
   const event: HenryEvent = {
     id: crypto.randomUUID(),

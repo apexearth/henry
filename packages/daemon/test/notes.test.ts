@@ -1,7 +1,7 @@
 // The user's notes (src/notes.ts): the files, what is kept of them, and what sessions are shown.
 // Run: cd packages/daemon && bun test test/notes.test.ts
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GENERAL, pinsOf, type ServerMessage, type Session } from "@henry/shared";
@@ -23,6 +23,7 @@ const s = (id: string, extra: Partial<Session> = {}) => ({ id, title: id, cwd: `
 let posted: { machine: string; body: { notes: Record<string, string> } }[] = [];
 let said: ServerMessage[] = [];
 let up = true;
+let paired = true;
 
 beforeEach(() => {
   rmSync(notes.notesDir, { recursive: true, force: true });
@@ -35,7 +36,9 @@ beforeEach(() => {
   posted = [];
   said = [];
   up = true;
+  paired = true;
   notes.setDepsForTests({
+    paired: () => paired,
     local: () => [s("here"), s("loose")],
     peerSessions: () => [s("there", { peer: "pc" })],
     me: () => "mac",
@@ -73,6 +76,31 @@ describe("the pages", () => {
     expect(page(API).days).toHaveLength(1);
     expect(notes.earlier(API, day!)).toBe("first");
     expect(notes.earlier(API, "../../config")).toBeUndefined();
+  });
+
+  test("a copy is asked for by a page's id, and nothing else is a path", () => {
+    writeFileSync(join(tmp, "2026-01-01.md"), "not a note");
+    writeFileSync(join(tmp, "home", "2026-01-01.md"), "not a note");
+    for (const id of ["../../..", "../..", "..", ".", "", "archive/x"]) expect(notes.earlier(id, "2026-01-01")).toBeUndefined();
+  });
+
+  test("a text replaced on purpose is copied first, whatever was copied today", () => {
+    put(API, "yesterday");
+    put(API, "all of today's writing");
+    expect(notes.save(API, "yesterday", page(API).version, true)).toMatchObject({ ok: true });
+    expect(page(API).days.map((d) => notes.earlier(API, d)).sort()).toEqual(["all of today's writing", "yesterday"]);
+    // Twice within a second is two copies.
+    notes.save(API, "third", page(API).version, true);
+    notes.save(API, "fourth", page(API).version, true);
+    expect(page(API).days).toHaveLength(4);
+  });
+
+  test("a page that cannot be read takes nothing else down, and is not written over", () => {
+    put(API, "fine");
+    mkdirSync(join(notes.notesDir, "general.md"));
+    expect(page(API).text).toBe("fine");
+    expect(Object.keys(notes.index())).toEqual([API]);
+    expect(() => put(GENERAL, "x")).toThrow();
   });
 
   test("a deleted folder's page goes to the archive; an empty one just goes", () => {
@@ -130,6 +158,30 @@ describe("what sessions are shown", () => {
     expect(text).toContain("the newest line");
     expect(text).not.toContain("the oldest line");
     expect(text.length).toBeLessThan(4_000);
+    put(API, `${"word ".repeat(700)}the point\nask Sam`);
+    const prose = notes.contextFor("here")!;
+    expect(prose).toContain("the point\nask Sam");
+    expect(prose.length).toBeGreaterThan(2_500);
+    put(API, `! ${"long ".repeat(40)}pin\n${"x".repeat(2_450)}`);
+    expect(notes.contextFor("here")).toContain(`! ${"long ".repeat(40)}pin`);
+  });
+
+  test("shown again once Claude has lost its context", () => {
+    put(API, "freeze on Friday");
+    notes.contextFor("here");
+    expect(notes.contextFor("here")).toBeUndefined();
+    notes.forget("here");
+    expect(notes.contextFor("here")).toContain("freeze on Friday");
+  });
+
+  test("a machine no longer paired has no more say", () => {
+    notes.fromPeer("pc", { notes: { here: "theirs" } });
+    expect(notes.contextFor("here")).toBe("theirs");
+    paired = false;
+    put(API, "mine");
+    const text = notes.contextFor("here")!;
+    expect(text).toContain("mine");
+    expect(text).not.toContain("theirs");
   });
 
   test("a session on a paired machine: its machine is sent the page, again when the link returns", () => {

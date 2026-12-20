@@ -79,6 +79,7 @@ henry/
       src/inactive.ts          # which running sessions the rail's "N inactive" toggle hides
       src/RailFolders.tsx      # the rail's folders: header, menu, dragging
       src/Notes.tsx            # the notes modal, its key and its top-bar button
+      src/notesKeys.ts         # ⌘O and Esc, and who gets the keyboard while notes are open
       src/noteStore.ts         # notes typed but not yet saved, kept until the daemon has them
       src/filing.ts            # where a dragged row or folder would land
       src/Layout.tsx           # Dockview root; wraps rail, terminals and tools as panels
