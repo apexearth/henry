@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { isInside, lineage, subfolders, type Folder, type FolderTree } from "@henry/shared";
 import { ContextMenu } from "./ContextMenu";
 import { dropFor, markOf, type Dragged, type Drop, type Hit } from "./filing";
+import { NotesIcon, openNotes } from "./Notes";
 import { baseName } from "./platform";
 import { hueText } from "./theme";
 import { createFolder, createSession, deleteFolder, fileSession, isUnseen, moveFolder, toggleFolder, updateFolder, useStore, type RailGroup } from "./ws";
@@ -112,6 +113,7 @@ export function FolderHead({ group, editing, drop, onEditEnd, onMenu, onNewIn }:
   const folder = useStore((s) => s.folders.folders.find((f) => f.id === group.folderId));
   const attention = useStore((s) => s.attention);
   const active = useStore((s) => s.activeSessionId);
+  const noted = useStore((s) => !!s.notes[group.folderId ?? ""]);
   if (!folder) return null;
   const shut = !!group.hidden;
   const inside = shut ? group.sessions : [];
@@ -123,10 +125,13 @@ export function FolderHead({ group, editing, drop, onEditEnd, onMenu, onNewIn }:
       onClick={() => !editing && toggleFolder(folder.id)}
       onContextMenu={(e) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <span className="fold" aria-hidden>{shut ? "▸" : "▾"}</span>
+      <FolderIcon open={!shut} />
       {editing
         ? <NameBox name={folder.name} onEnd={(name) => { if (name) updateFolder(folder.id, { name }); onEditEnd(); }} />
         : <span className="name" style={{ color: hueText(group.hue!) } as CSSProperties}>{folder.name}</span>}
       {folder.private && <span className="lock" aria-label="private">🔒</span>}
+      <button className={"hide notes" + (noted ? " some" : "")} title={noted ? "your notes on this folder" : "write notes on this folder"} aria-label="notes"
+        onClick={(e) => { e.stopPropagation(); openNotes(folder.id); }}><NotesIcon /></button>
       {wants > 0 && <span className="wants" aria-label={`${wants} inside need you`}>❗{wants > 1 ? wants : ""}</span>}
       {fresh > 0 && <span className="unseen-dot" aria-label={`${fresh} inside not seen yet`} />}
       <span className="n">{group.count || ""}</span>
@@ -137,6 +142,26 @@ export function FolderHead({ group, editing, drop, onEditEnd, onMenu, onNewIn }:
     </div>
   );
 }
+
+/** The lines pinned in a page of notes, for the rail: what must not be forgotten. */
+export function Pins({ id }: { id: string }) {
+  const pins = useStore((s) => s.notes[id]?.pins);
+  return (
+    <>
+      {pins?.map((p, i) => (
+        <button key={i} className="rail-pin" title={`${p}\nclick: your notes`} onClick={() => openNotes(id)}>{p}</button>
+      ))}
+    </>
+  );
+}
+
+const FolderIcon = ({ open }: { open: boolean }) => (
+  <svg className="folder-icon" viewBox="0 0 16 14" aria-hidden>
+    {open
+      ? <path d="M1 12V2.5A1.5 1.5 0 0 1 2.5 1H6l1.5 2H12a1.5 1.5 0 0 1 1.5 1.5V5H4.6a1.5 1.5 0 0 0-1.4 1L1 12Zm1.2 1 2.2-6.3A1 1 0 0 1 5.3 6H15a.8.8 0 0 1 .8 1l-1.7 5.2a1.2 1.2 0 0 1-1.1.8H2.2Z" />
+      : <path d="M1 2.5A1.5 1.5 0 0 1 2.5 1H6l1.5 2h6A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-9Z" />}
+  </svg>
+);
 
 function NameBox({ name, onEnd }: { name: string; onEnd: (name: string | null) => void }) {
   const ended = useRef(false);

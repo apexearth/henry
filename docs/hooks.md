@@ -8,7 +8,8 @@ How Claude Code's hooks, status line and transcript reach the daemon, and what b
 - **A hook's answer is context, or mail.** On `UserPromptSubmit`, for a session in a topic
   whose brief, notes or members changed since its last prompt, `/hook` replies with
   `additionalContext` and the script prints it ([topics.md](topics.md)), as it does when the
-  sessions near it in your folders changed ([folders.md](folders.md)). Mail from another session
+  sessions near it in your folders changed ([folders.md](folders.md)) or your notes on its folder
+  did ([notes.md](notes.md)). Mail from another session
   rides the same way, on a prompt or a `PostToolUse`, and on a `Stop` it is a
   `{"decision":"block"}` whose reason is the mail, which is how Claude Code is told to carry on
   ([tools.md](tools.md)). Every other reply is `{"ok":true}`, which the scripts drop. Nothing

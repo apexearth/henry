@@ -8,7 +8,9 @@ on disk: grouping the rail on those is "by directory" ([rail.md](rail.md)).
   by id, so it goes to this daemon's windows and never to a peer: each machine has its own folders.
 - **The rail shows the tree under "by folder"**: each folder's own sessions, then the folders in
   it, then "unfiled" last with everything in none. It is the one grouping not split by machine; a
-  session elsewhere says where it runs. Clicking a header folds it (per browser), and a folded
+  session elsewhere says where it runs. A folder is a band in its name's colour with a folder icon,
+  open or shut, over a faint block of the same colour; its sessions hang from a line under the
+  icon, and a folder inside another is set in with a quieter band. Clicking a header folds it (per browser), and a folded
   folder still counts what it holds and shows when something in it needs you or is unseen.
 - **Drag a row or a header anywhere.** A row lands before or after the row it is dropped on, or
   last in the folder whose header it is dropped on; a folder lands beside another at that header's

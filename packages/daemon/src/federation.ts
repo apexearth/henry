@@ -422,7 +422,7 @@ class Inbound implements Client {
 
 // ---- outbound ----
 
-function localName(): string {
+export function localName(): string {
   return localHost();
 }
 

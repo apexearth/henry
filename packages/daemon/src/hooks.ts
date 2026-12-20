@@ -13,6 +13,7 @@ import * as engagement from "./engagement";
 import * as git from "./git";
 import * as mail from "./mail";
 import * as messages from "./messages";
+import * as notes from "./notes";
 import * as rules from "./rules";
 import { broadcast } from "./server";
 import { sessions } from "./sessions";
@@ -185,6 +186,12 @@ function ingestHookInner(body: HookBody): IngestResult {
     }
     const near = messages.neighbours(session.id);
     if (near) result.context = result.context ? `${result.context}\n\n${near}` : near;
+    try {
+      const noted = notes.contextFor(session.id);
+      if (noted) result.context = result.context ? `${result.context}\n\n${noted}` : noted;
+    } catch (e) {
+      console.error("[hook] notes failed:", e);
+    }
     if (heard) result.context = result.context ? `${result.context}\n\n${heard}` : heard;
     if (mailed) result.context = result.context ? `${result.context}\n\n${mailed}` : mailed;
   }

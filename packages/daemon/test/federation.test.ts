@@ -650,6 +650,32 @@ describe("two daemons", () => {
     wa.close();
   }, 30000);
 
+  test("notes on alpha's folder reach beta's session in it; the pages themselves are no peer's", async () => {
+    const wa = await new Win().open(alpha);
+    wa.send({ type: "folder:create", id: "bridge-folder", name: "Bridge" });
+    wa.send({ type: "folder:file", sessionId: betaSession, folderId: "bridge-folder" });
+    await wa.next("folders:update", (m) => m.folders.filed[betaSession]?.folderId === "bridge-folder");
+    const { pages } = (await (await fetch(`${alpha.base}/api/notes`)).json()) as { pages: { id: string; version: string }[] };
+    const base = pages.find((p) => p.id === "bridge-folder")!.version;
+    expect((await post(alpha, "/api/notes", { id: "bridge-folder", text: "the toll is two coins", base })).status).toBe(200);
+    expect((await wa.next("notes:update")).notes["bridge-folder"]).toEqual({ pins: [] });
+    const shown = await waitFor("beta's session is shown it", async () => {
+      const r = await post(beta, "/hook", { henrySession: betaSession, henryHookEvent: "UserPromptSubmit", payload: { session_id: "beta-claude", cwd: beta.home, hook_event_name: "UserPromptSubmit", prompt: "hi" } });
+      const text = ((await r.json()) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+      return text?.includes("two coins") ? text : undefined;
+    });
+    expect(shown).toContain("on alpha");
+    expect((await state(beta)).notes).toEqual({});
+
+    const alphaId = (JSON.parse(readFileSync(join(alpha.home, "federation.json"), "utf8")) as { identity: IdentityKeys }).identity;
+    const asAlpha = await rawPeer((await fedStatus(alpha)).peers.find((p) => p.name === "beta")!.url!, alphaId, "alpha");
+    asAlpha.send({ type: "http", id: "n1", method: "GET", path: "/api/notes" });
+    expect(((await asAlpha.next("http:res", 5000)) as { status: number }).status).toBe(403);
+    asAlpha.close();
+    expect((await post(beta, "/api/notes/context", { notes: { [betaSession]: "x" } })).status).toBe(403);
+    wa.close();
+  }, 30000);
+
   test("re-pointing a peer redials the new address without pairing again", async () => {
     const wrong = `127.0.0.1:${beta.fedPort + 1000}`;
     expect((await post(alpha, "/api/federation/peer/url", { name: "beta", address: wrong })).status).toBe(200);

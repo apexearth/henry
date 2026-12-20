@@ -14,6 +14,7 @@ import { ContextSky } from "../ContextSky";
 import { setPeekSink } from "../dock";
 import { FilesPane } from "../FilesPane";
 import { FileView } from "../FileView";
+import { NotesButton } from "../Notes";
 import { NotifyToggle } from "../NotifyToggle";
 import { ThemeRows } from "../ThemeMenu";
 import { BoundFlags, BoundHistory, BoundUsage, useSessionFlags } from "../panels/bound";
@@ -120,6 +121,7 @@ export function Mobile() {
           <div className="m-drawer">
             <div className="m-sheet-top">
               <span className="dim">sessions</span>
+              <NotesButton />
               <button className="m-icon" onClick={() => setDrawer(false)} aria-label="close">×</button>
             </div>
             <LeftPane />

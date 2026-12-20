@@ -9,8 +9,9 @@ henry/
   packages/
     shared/                    # protocol + types shared by daemon and ui
       src/protocol.ts          # WS message union, REST shapes
-      src/types.ts             # Session, RepoState, Flag, Note, Usage
+      src/types.ts             # Session, RepoState, Flag, Usage
       src/folders.ts           # the folder tree's rules: what is inside what, how far apart, who may talk
+      src/notes.ts             # a page of the user's notes, and which of its lines are pinned
       src/human.ts             # presence in whole minutes: hours, reading share, sit-downs, cadence
       src/qr.ts                # QR encoder (byte mode, ECC M, v1-6) for the phone's invite code
     daemon/
@@ -41,6 +42,7 @@ henry/
       src/messages.ts          # henry_sessions, henry_message: sessions messaging each other, across machines
       src/attention.ts         # asks: a session calling for the user, with a deadline and a way to answer
       src/folders.ts           # your folders: what holds what, in what order
+      src/notes.ts             # the user's notes: the files, their copies, and what sessions are shown
       src/topics.ts            # topics: membership, brief + notes, a member's prompt context, a coordinator's prompts
       src/coordinator.ts       # the coordinator's MCP tools: henry_topic, _session, _brief, _membership, _prompt
       src/activity.ts          # working | needsInput | waiting | idle, derived from hooks
@@ -76,6 +78,8 @@ henry/
       src/seen.ts              # telling the daemon you looked at the session in view
       src/inactive.ts          # which running sessions the rail's "N inactive" toggle hides
       src/RailFolders.tsx      # the rail's folders: header, menu, dragging
+      src/Notes.tsx            # the notes modal, its key and its top-bar button
+      src/noteStore.ts         # notes typed but not yet saved, kept until the daemon has them
       src/filing.ts            # where a dragged row or folder would land
       src/Layout.tsx           # Dockview root; wraps rail, terminals and tools as panels
       src/dock.ts              # default layout, localStorage persistence, open/focus helpers

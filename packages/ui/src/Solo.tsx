@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { baseName } from "./platform";
 import { announcePopout } from "./popout";
 import { ContextSky } from "./ContextSky";
+import { NotesButton, NotesHost } from "./Notes";
 import { TerminalView } from "./Terminal";
 import { useStore } from "./ws";
 
@@ -32,8 +33,10 @@ export function Solo({ sessionId }: { sessionId: string }) {
         <span className="dim">{on ? (act ? ACTIVITY_TEXT[act] : "") : session ? "exited" : ""}</span>
         {ask && <span className="solo-ask" title="the session asked for you; answer it from the main window's rail or by typing here">❗ {ask.message}</span>}
         <span style={{ flex: 1 }} />
+        <NotesButton />
         <button className="topbar-btn" onClick={() => window.close()} title="close this window; the session goes back to a tab in the main window and keeps running">back to the main window</button>
       </div>
+      <NotesHost />
       <div className="term-host solo-stage">
         {session && (
           <>

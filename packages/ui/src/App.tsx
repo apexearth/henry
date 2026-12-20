@@ -19,6 +19,7 @@ import { onNotice } from "./notify";
 import { onNoticeChime } from "./chime";
 import { Settings } from "./Settings";
 import { Keys } from "./Keys";
+import { NotesButton, NotesHost } from "./Notes";
 import { TopActivity } from "./TopActivity";
 import { StatusBar } from "./StatusBar";
 import { closePeek, getDockApi, isFilePanel, resetLayout, showSession, stageStep, startPopouts } from "./dock";
@@ -45,7 +46,7 @@ export function App({ access, onRetry }: { access: Access; onRetry: () => void }
 
 function MobileApp() {
   const firstRun = useStore((s) => s.hydrated && s.firstRun);
-  return firstRun ? <Setup /> : <Mobile />;
+  return firstRun ? <Setup /> : <><Mobile /><NotesHost /></>;
 }
 
 function DesktopApp() {
@@ -167,6 +168,8 @@ function DesktopApp() {
         <span className={"conn" + (connected ? " on" : "")} title={connected ? "connected" : "reconnecting"}>●</span>
         <TopActivity />
         <span style={{ flex: 1 }} />
+        <NotesButton />
+        <span style={{ flex: 1 }} />
         <button className="topbar-btn" onClick={() => setSearch({ text: "" })} title={`search every repo's files (${isMac ? "⌘⇧F" : "Ctrl+Shift+F"})`}>search</button>
         <PrsMenu />
         <RemotesMenu />
@@ -180,6 +183,7 @@ function DesktopApp() {
       <StatusBar />
       {finder && <FilePicker {...finder} onClose={() => setFinder(null)} />}
       {search && <Search text={search.text} onClose={() => setSearch(null)} />}
+      <NotesHost />
       {keys && <Keys onClose={() => setKeys(false)} />}
       {/* First run owns the screen until a repos root is set; after that everything is in Settings. */}
       {firstRun ? <Setup /> : settings && <Settings onClose={() => setSettings(false)} />}

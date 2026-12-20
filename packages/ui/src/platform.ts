@@ -6,6 +6,10 @@ export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(
 /** The "command" modifier for a keyboard event: ⌘ on macOS, Ctrl elsewhere. */
 export const mod = (e: { metaKey: boolean; ctrlKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey);
 
+/** ⌘O opens the notes; Alt+O off macOS, where Ctrl+O in the terminal is Claude Code's. */
+export const isNotesKey = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) =>
+  e.key.toLowerCase() === "o" && !e.shiftKey && !e.ctrlKey && (isMac ? e.metaKey && !e.altKey : e.altKey && !e.metaKey);
+
 /** The modifier for the shortcuts the terminal would otherwise claim (rail ↑/↓, stage ←/→,
  * and off macOS the explorer's F): ⌘ on macOS, Alt elsewhere. */
 export const arrowMod = (e: { metaKey: boolean; altKey: boolean }) => (isMac ? e.metaKey : e.altKey);

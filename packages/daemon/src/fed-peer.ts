@@ -12,7 +12,7 @@ export const RELAYED_SLICE_BYTES = 8 * 1024 * 1024;
 export const RELAYED_FILE_CAP = 1024 * 1024 * 1024;
 
 /** What one daemon shows another: its own state minus config and window concerns. */
-export type FedState = Omit<StateSnapshot, "config" | "uiBuild" | "peers" | "host" | "firstRun" | "folders">;
+export type FedState = Omit<StateSnapshot, "config" | "uiBuild" | "peers" | "host" | "firstRun" | "folders" | "notes">;
 
 export interface LinkDeps {
   /** Every window of this daemon, and nobody else (relayed messages must not fan back out). */

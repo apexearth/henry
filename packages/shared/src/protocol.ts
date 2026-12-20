@@ -1,5 +1,6 @@
 // WebSocket protocol (/ws) and REST shapes. Every frame is one JSON object with a `type`.
 import type { FolderTree } from "./folders";
+import type { NotesIndex } from "./notes";
 import type { Attention, Flag, HenryConfig, HenryEvent, Mail, Notice, PeerStatus, RepoState, Session, SessionKind, SessionUsage, TalkSay, Topic, Usage } from "./types";
 
 export type ClientMessage =
@@ -92,6 +93,8 @@ export interface StateMessage {
   topics?: Topic[];
   /** This daemon's folders, for its windows; a peer is never sent them. */
   folders?: FolderTree;
+  /** Which of your pages of notes have something on them; never sent to a peer either. */
+  notes?: NotesIndex;
   usage: Usage;
   config: HenryConfig;
   /** No `reposRoot` in ~/.henry/config.json yet: the UI asks for it before anything else. */
@@ -132,6 +135,8 @@ export type ServerMessage =
   | { type: "topics:update"; topics: Topic[] }
   /** The whole tree, to windows only. */
   | { type: "folders:update"; folders: FolderTree }
+  /** A page of notes got its first words, lost its last, or its pinned lines changed. */
+  | { type: "notes:update"; notes: NotesIndex }
   | { type: "repo:diff"; sessionId: string; repoPath: string; diff: string; baseline: string }
   /** ui/dist was rebuilt; windows served from the daemon reload themselves. */
   | { type: "ui:build"; build: string }

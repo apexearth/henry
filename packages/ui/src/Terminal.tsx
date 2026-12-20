@@ -7,7 +7,7 @@ import { isClaudeSession } from "@henry/shared";
 import { getState, send, subscribePty, useStore } from "./ws";
 import { peekAnywhere } from "./FilePicker";
 import { useRefCard, type RefAt } from "./RefCard";
-import { arrowMod, copyLate, isMac, mod, openIfFolder } from "./platform";
+import { arrowMod, copyLate, isMac, mod, openIfFolder, isNotesKey } from "./platform";
 import { cellBgAlpha, cssVar, isLight, minContrast, onTheme, themeBgRgb, xtermTheme } from "./theme";
 
 interface Props {
@@ -302,6 +302,7 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
       // and fork (Rail.tsx) on Alt+Shift+D.
       if (!isMac && ev.altKey && !ev.ctrlKey && !ev.metaKey && (/^f$/i.test(ev.key) || (ev.shiftKey && /^d$/i.test(ev.key)))) return false;
       if (arrowMod(ev) && !ev.ctrlKey && ev.key.startsWith("Arrow")) return false;
+      if (isNotesKey(ev)) return false; // Notes.tsx
       // Shift+Enter inserts a newline in Claude Code's prompt: send ESC CR, the sequence its own
       // /terminal-setup binds. Plain shells keep a normal Enter. keypress must be swallowed too or
       // xterm still emits "\r" from it.

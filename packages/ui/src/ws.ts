@@ -5,7 +5,7 @@ import { isInactive } from "./inactive";
 import { baseName } from "./platform";
 import { soloSessionId } from "./popout";
 import { nameHue } from "./theme";
-import { folderOf, folderPath, isClaudeSession, isInside, lineage, NO_FOLDERS, subfolders, type Attention, type ClientMessage, type Flag, type FolderTree, type HenryConfig, type HenryEvent, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
+import { folderOf, folderPath, isClaudeSession, isInside, lineage, NO_FOLDERS, subfolders, type Attention, type ClientMessage, type Flag, type FolderTree, type HenryConfig, type HenryEvent, type NotesIndex, type Notice, type PeerStatus, type RepoState, type ServerMessage, type Session, type SessionKind, type TalkSay, type Topic, type Usage } from "@henry/shared";
 
 export type PtyMessage = Extract<ServerMessage, { type: "pty:data" | "pty:scrollback" | "pty:exit" }>;
 
@@ -30,6 +30,8 @@ export interface UiState {
   topics: Topic[];
   /** Your folders, kept by the daemon this window is attached to. */
   folders: FolderTree;
+  /** Which pages of your notes have something on them, and the lines pinned there. */
+  notes: NotesIndex;
   usage: Usage;
   config: HenryConfig | null;
   /** The daemon has no user-chosen reposRoot yet; the setup modal blocks until it does. */
@@ -82,6 +84,7 @@ let state: UiState = {
   attention: [],
   topics: [],
   folders: NO_FOLDERS,
+  notes: {},
   usage: { perSession: {}, updatedAt: 0 },
   config: null,
   firstRun: false,
@@ -276,6 +279,7 @@ function handle(m: ServerMessage): void {
         attention: m.attention ?? [],
         topics: m.topics ?? [],
         folders: m.folders ?? NO_FOLDERS,
+        notes: m.notes ?? {},
         usage: m.usage,
         config: m.config,
         firstRun: m.firstRun,
@@ -329,6 +333,9 @@ function handle(m: ServerMessage): void {
       return;
     case "folders:update":
       setState({ folders: m.folders });
+      return;
+    case "notes:update":
+      setState({ notes: m.notes });
       return;
     case "usage:update":
       setState({ usage: m.usage });

@@ -1,8 +1,8 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { folderOf, folderPath, isClaudeSession, type Folder, type Session, type SessionActivity, type Topic } from "@henry/shared";
+import { GENERAL, folderOf, folderPath, isClaudeSession, type Folder, type Session, type SessionActivity, type Topic } from "@henry/shared";
 import { useRang } from "./chime";
 import { ContextMenu } from "./ContextMenu";
-import { FolderChoices, FolderHead, FolderMenu, MenuSection, useRailDrag } from "./RailFolders";
+import { FolderChoices, FolderHead, FolderMenu, MenuSection, useRailDrag, Pins } from "./RailFolders";
 import { RepoPicker } from "./RepoPicker";
 import { NewTopic, TopicModal } from "./TopicModal";
 import { MOD, baseName, isMac } from "./platform";
@@ -362,8 +362,9 @@ function Rail({ onNew, onFolderPick }: { onNew: () => void; onFolderPick: (folde
         {byFolder && !tree.folders.length && (
           <div className="rail-hint">No folders yet. Make one with “+ folder” below, then drag sessions into it, or right-click one to file it.</div>
         )}
+        {byFolder && <Pins id={GENERAL} />}
         {groups.map((g, gi) => (
-          <div key={g.key} className={"rail-group" + (g.topicId ? " tinted" : "") + (g.depth ? " nested" : "")} style={g.topicId ? ({ "--tint": hueText(g.hue!) } as CSSProperties) : g.depth ? ({ "--depth": g.depth } as CSSProperties) : undefined}>
+          <div key={g.key} className={"rail-group" + (g.topicId ? " tinted" : "") + (g.folderId ? " filed" : "") + (g.depth ? " nested" : "")} style={g.topicId || g.folderId ? ({ "--tint": hueText(g.hue!), "--depth": g.depth ?? 0 } as CSSProperties) : undefined}>
             {relayed && (gi === 0 || groups[gi - 1]!.peer !== g.peer) && (
               <button className={"rail-machine-h" + (g.peer ? " remote" : "")}
                 onClick={() => toggleMachine(g.peer)}
@@ -378,6 +379,7 @@ function Rail({ onNew, onFolderPick }: { onNew: () => void; onFolderPick: (folde
                 onMenu={(x, y) => setFolderMenu({ x, y, id: g.folderId! })}
                 onNewIn={() => onFolderPick(tree.folders.find((f) => f.id === g.folderId)!, false)} />
             )}
+            {g.folderId && <Pins id={g.folderId} />}
             {g.folderId === null && (
               <div className={"rail-group-h" + drag.dropClass("folder", null)} data-rail-folder="" title={g.title}>
                 <span className="name">{g.label}</span>

@@ -24,6 +24,9 @@ const SECTIONS: [string, Key[]][] = [
     [isMac ? ["⌘C"] : ["Ctrl+C", "Ctrl+Shift+C"], isMac ? "copy the terminal selection" : "copy the terminal selection (with nothing selected, Ctrl+C still interrupts)"],
     [isMac ? ["⌘V"] : ["Ctrl+V", "Ctrl+Shift+V"], "paste into the terminal"],
   ]],
+  ["notes", [
+    [[isMac ? "⌘O" : "Alt+O"], "open your notes on the folder you are in; again, or esc, puts them away (they save themselves)"],
+  ]],
   ["files", [
     [isMac ? ["⌘K", "⌃K"] : ["Ctrl+K"], isMac ? "find a file to peek at (⌃K stays kill-line in the terminal)" : "find a file to peek at (outside the terminal, where it is kill-line)"],
     [isMac ? ["⌘F", "⌃F"] : ["Alt+F", "Ctrl+F"], isMac ? "the files tree of the session you are in; over a peek, find within that file (⌃F stays forward-char in the terminal)" : "the files tree of the session you are in; over a peek, find within that file (Ctrl+F outside the terminal only, where it stays forward-char)"],

@@ -222,11 +222,23 @@ input { background: var(--bg); border: 1px solid var(--border); border-radius: 4
 .rail-group-h:hover .hide { opacity: 1; }
 .rail-group-h .hide:hover { color: var(--fg); }
 /* Folders (RailFolders.tsx): names as you typed them, what is inside set in from what it is in. */
-.rail-group.nested { padding-left: calc(var(--depth) * 12px); background: linear-gradient(var(--border), var(--border)) no-repeat calc(var(--depth) * 12px - 3px) 0 / 1px 100%; }
-.rail-group-h.folder { height: 24px; padding: 0 6px; font-size: 12px; letter-spacing: 0; text-transform: none; cursor: pointer; }
-.rail-group-h.folder:hover { background: var(--bg-3); }
-.rail-group-h.folder .name { flex: 0 1 auto; font-weight: 600; }
-.rail-group-h.folder .fold { flex: none; width: 10px; color: var(--fg-faint); font-size: 10px; }
+/* A folder is a band of its name's colour over a fainter block, its rows hung from a line below the icon. */
+.rail-group.filed { --in: calc(var(--depth) * 12px); --tinted: color-mix(in srgb, var(--tint) 6%, var(--bg-2)); --line: color-mix(in srgb, var(--tint) 45%, transparent); --fill: color-mix(in srgb, var(--tint) 6%, transparent);
+  padding-left: var(--in); background: linear-gradient(var(--line), var(--line)) no-repeat calc(var(--in) + 9px) 0 / 1px 100%, linear-gradient(var(--fill), var(--fill)) no-repeat var(--in) 0 / 100% 100%; }
+.rail-group.filed:not(.nested, :first-child) { margin-top: 6px; }
+.rail-group.filed + .rail-group:not(.filed) { margin-top: 6px; }
+.rail-group.filed .rail-item { margin-left: 14px; }
+.rail-group.filed .rail-item:not(.active, .talking):hover { background: color-mix(in srgb, var(--tint) 14%, var(--bg-2)); }
+.rail-group.filed .rail-item:not(.active, .talking) .mark.claude.on .eye { fill: var(--tinted); }
+.rail-group-h.folder { height: 28px; padding: 0 6px 0 3px; border-left: 3px solid var(--tint); font-size: 13px; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.rail-group.filed .rail-group-h.folder { background: color-mix(in srgb, var(--tint) 22%, var(--bg-2)); }
+.rail-group.filed.nested .rail-group-h.folder { height: 25px; font-size: 12px; background: color-mix(in srgb, var(--tint) 13%, var(--bg-2)); }
+.rail-group.filed .rail-group-h.folder:hover { background: color-mix(in srgb, var(--tint) 30%, var(--bg-2)); }
+.rail-group.filed .rail-group-h.folder.drop-into { background: color-mix(in srgb, var(--accent) 40%, var(--bg-2)); }
+.rail-group-h.folder .name { flex: 0 1 auto; font-weight: 700; }
+.rail-group-h.folder .n { color: var(--fg-dim); font-size: 11px; }
+.rail-group-h.folder .folder-icon { flex: none; width: 15px; height: 13px; fill: var(--tint); }
+.rail-group-h.folder .fold { flex: none; width: 8px; color: var(--fg-dim); font-size: 10px; }
 .rail-group-h.folder .lock { flex: none; font-size: 9px; }
 .rail-group-h.folder .wants { flex: none; color: var(--warn); font-size: 11px; }
 .rail-group-h.folder .unseen-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
@@ -759,6 +771,29 @@ html.light .peek-body .hljs-deletion { color: #82071e; }
 .prs-pop .prs-note { padding: 2px 0; }
 
 /* Keyboard shortcut list (topbar "keys"). */
+/* Notes (Notes.tsx): your own page over everything, the phone's drawers included. */
+.notes-bg { z-index: 30; padding-top: 10vh; }
+.modal.notes { width: min(720px, 94vw); height: 62vh; }
+.notes-head { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.notes-head .chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal.notes .notes-head .picker-input { flex: 1 1 140px; min-width: 80px; margin: 0 0 0 auto; max-width: 220px; padding: 4px 8px; }
+.notes-page { flex: 1; min-height: 0; resize: none; box-sizing: border-box; width: 100%; padding: 12px 16px; border: none; outline: none; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; line-height: 1.55; }
+.notes-page:read-only { color: var(--fg-dim); }
+.notes-none { padding: 12px; color: var(--fg-dim); font-size: 12px; }
+.notes-warn { color: var(--warn); }
+.notes-done { background: none; border: none; padding: 2px 0 2px 6px; color: inherit; font: inherit; white-space: nowrap; }
+.notes-done:hover { color: var(--fg); }
+.notes-icon { width: 12px; height: 12px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+.notes-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+.notes-btn.some { color: var(--fg); }
+:is(.notes-btn, .rail-group-h .notes).some .notes-icon path:first-child { fill: currentColor; }
+:is(.notes-btn, .rail-group-h .notes).some .notes-icon .lines { stroke: var(--bg-2); }
+.notes-btn .on { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--fg-dim); }
+.rail-group-h.folder .notes { display: inline-flex; padding: 2px; }
+.rail-group-h.folder .notes.some { opacity: 1; color: var(--tint); }
+.rail-pin { display: block; box-sizing: border-box; width: 100%; padding: 3px 8px 3px 24px; border: none; border-radius: 0; background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--fg); font-size: 11px; line-height: 1.4; text-align: left; white-space: normal; overflow-wrap: anywhere; position: relative; }
+.rail-pin::before { content: "!"; position: absolute; left: 13px; color: var(--warn); font-weight: 700; }
+.rail-pin:hover { background: color-mix(in srgb, var(--warn) 18%, transparent); }
 .modal.keys { width: 560px; }
 /* Settings: label | control rows, so the controls line up down the page. */
 .modal.settings { width: 600px; }
@@ -914,7 +949,7 @@ html.m-lock, html.m-lock body { overflow: hidden; overscroll-behavior: none; }
 .m-drawer .rail-item .close { display: inline-block; padding: 0 10px; }
 .m-drawer .rail-item .close.popout { display: none; }
 .m-drawer .rail-item .close.more { display: inline-block; }
-.m-drawer .rail-group-h.folder { height: 40px; font-size: 14px; }
+.m-drawer .rail-group.filed .rail-group-h.folder { height: 40px; font-size: 14px; }
 .m-drawer .rail-group-h.folder .hide { padding: 0 12px; font-size: 18px; }
 .m-drawer .rail-group-h { padding: 10px 10px 4px; font-size: 11px; }
 .m-drawer .rail-group-h .hide { opacity: 1; padding: 0 8px; font-size: 14px; }

@@ -120,10 +120,12 @@ function route(url: URL, method: string): Response {
   const q = url.searchParams;
   const p = url.pathname;
   if (method === "POST") {
+    if (p === "/api/notes") return json({ ok: true, version: "demo" });
     if (p === "/api/presence") return new Response(null, { status: 204 });
     return json({ error: "read-only demo" }, 400);
   }
   switch (p) {
+    case "/api/notes": return json({ pages: [{ id: "general", name: "General", text: "", version: "demo", days: [] }] });
     case "/api/phone/me": return json({ required: false });
     case "/api/human": return json(world.human());
     case "/api/events": return json(world.events.filter((e) => !q.get("session") || e.sessionId === q.get("session")).sort((a, b) => b.ts - a.ts));

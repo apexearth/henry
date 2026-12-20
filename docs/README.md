@@ -8,6 +8,7 @@ A changed decision edits the sentence that is now wrong; nothing here is a histo
 - [platform.md](platform.md) — Bun/Vite/xterm, the Tauri shell, ports, the Windows switches
 - [rail.md](rail.md) — one line per session: titles, order, grouping, hiding, shortcuts
 - [folders.md](folders.md) — nested folders for sessions: dragging, resuming in place, who is near whom, private folders
+- [notes.md](notes.md) — the user's own notes: ⌘O, a page per folder, what keeps them, how sessions see them
 - [activity.md](activity.md) — working / needsInput / waiting / idle, your engagement with a session, unseen work and reminders
 - [hooks.md](hooks.md) — hooks, statusline, transcript tailer, data flow, session identity
 - [git.md](git.md) — per-session baselines, open PRs and `#157` cards via `gh`

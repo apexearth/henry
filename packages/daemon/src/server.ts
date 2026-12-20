@@ -19,6 +19,7 @@ import * as git from "./git";
 import * as github from "./github";
 import * as files from "./files";
 import * as folders from "./folders";
+import * as notes from "./notes";
 import * as filewatch from "./filewatch";
 import { readHistory } from "./history";
 import { backfillPresence, humanStats, notePresence } from "./human";
@@ -166,9 +167,16 @@ export function buildState(): StateSnapshot {
   return federation.merge(localState());
 }
 
+/** What a link has for the windows. A whole state is a machine coming or going: one that came may
+ * have restarted, and needs our notes for its sessions again. */
+function fromLink(msg: ServerMessage): void {
+  toWindows(msg);
+  if (msg.type === "state") notes.push(true);
+}
+
 /** What a peer is shown: our sessions, repos, flags, usage, topics. Never the config (keys). */
 function peerState(): FedState {
-  const { config: _config, uiBuild: _build, firstRun: _first, folders: _folders, ...rest } = localState();
+  const { config: _config, uiBuild: _build, firstRun: _first, folders: _folders, notes: _notes, ...rest } = localState();
   // A much older daemon reads `playbook` without a guard and drops the link when it is
   // missing; an empty one keeps a not-yet-updated machine linked.
   const compat: FedState & { playbook: [] } = { ...rest, playbook: [] };
@@ -186,6 +194,7 @@ function localState(): StateSnapshot {
     attention: attention.open(),
     topics: topics.list(),
     folders: folders.tree(),
+    notes: notes.index(),
     usage,
     config,
     firstRun: isFirstRun(),
@@ -412,21 +421,40 @@ const isFolderMessage = (msg: ClientMessage): msg is FolderMessage => msg.type.s
 
 function folderMessage(msg: FolderMessage): void {
   try {
-    switch (msg.type) {
-      case "folder:create":
-        return folders.create(msg.id, msg.name, msg.parentId);
-      case "folder:update":
-        return folders.update(msg.folderId, msg);
-      case "folder:move":
-        return folders.move(msg.folderId, msg.parentId, msg.before);
-      case "folder:delete":
-        return folders.remove(msg.folderId);
-      case "folder:file":
-        return folders.file(msg.sessionId, msg.folderId, msg.before);
-    }
+    applyFolder(msg);
+    notes.changed();
   } catch (e) {
     console.error(`[ws] ${msg.type}: ${(e as Error).message}`);
   }
+}
+
+function applyFolder(msg: FolderMessage): void {
+  switch (msg.type) {
+    case "folder:create":
+      return folders.create(msg.id, msg.name, msg.parentId);
+    case "folder:update":
+      folders.update(msg.folderId, msg);
+      return notes.renamed(msg.folderId);
+    case "folder:move":
+      return folders.move(msg.folderId, msg.parentId, msg.before);
+    case "folder:delete":
+      notes.archive(msg.folderId);
+      return folders.remove(msg.folderId);
+    case "folder:file":
+      return folders.file(msg.sessionId, msg.folderId, msg.before);
+  }
+}
+
+async function notesApi(req: Request, url: URL): Promise<Response> {
+  if (url.pathname === "/api/notes/earlier") {
+    const text = notes.earlier(url.searchParams.get("id") ?? "", url.searchParams.get("day") ?? "");
+    return text === undefined ? json({ error: "no copy from that day" }, 404) : json({ text });
+  }
+  if (req.method === "GET") return json({ pages: notes.pages() });
+  const b = ((await readJson(req)) ?? {}) as { id?: unknown; text?: unknown; base?: unknown };
+  if (req.method !== "POST" || typeof b.id !== "string" || typeof b.text !== "string" || typeof b.base !== "string") return json({ error: "POST id, text and base" }, 400);
+  const r = notes.save(b.id, b.text, b.base);
+  return json(r, r.ok ? 200 : r.status);
 }
 
 /** A session started in a folder goes there; one whose folder went meanwhile is simply in none. */
@@ -562,6 +590,8 @@ export async function startServer(): Promise<void> {
   attention.start();
   topics.setBroadcast(broadcast);
   folders.setBroadcast(toWindows);
+  notes.setBroadcast(toWindows);
+  notes.start();
   topics.start();
   restore.start(broadcast);
   sleep.start();
@@ -655,7 +685,7 @@ export async function startServer(): Promise<void> {
     files.forgetDir(root);
     broadcast({ type: "files:changed", root });
   });
-  federation.init({ handleMessage, localState: peerState, handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"), toWindows, publishSession, buildState });
+  federation.init({ handleMessage, localState: peerState, handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"), toWindows: fromLink, publishSession, buildState });
   federation.start();
   // After federation: the phone listener resolves the tailnet address the same way it does.
   phone.start((hostname, port, tls) => {
@@ -760,6 +790,12 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
     const r = messages.fromPeer(req.headers.get("x-henry-peer") ?? "", ((await readJson(req)) ?? {}) as Record<string, unknown>);
     return r.ok ? json({ outcome: r.value }) : json({ error: r.reason }, 409);
   }
+  // The user's notes: for windows here. A peer only hands over what its own say to sessions here.
+  if (pathname === "/api/notes/context") {
+    if (!fromPeer || req.method !== "POST") return json({ error: "forbidden" }, 403);
+    return notes.fromPeer(req.headers.get("x-henry-peer") ?? "", await readJson(req)) ? json({ ok: true }) : json({ error: "notes by session" }, 400);
+  }
+  if (pathname === "/api/notes" || pathname === "/api/notes/earlier") return fromPeer ? json({ error: "forbidden" }, 403) : notesApi(req, url);
   // Peers read; they never change this daemon's setup.
   if (fromPeer && req.method !== "GET") return json({ error: "forbidden" }, 403);
   if (!fromPeer) {
