@@ -61,6 +61,8 @@ export interface Deps extends LinkDeps {
   localState(): FedState;
   /** /api/* on behalf of a peer; the handler refuses federation endpoints. */
   handleApi(req: Request, fromPeer: boolean): Promise<Response>;
+  /** What every machine keeps in step (the folder tree), sent as a link comes up, both ways. */
+  greeting(): ServerMessage;
 }
 
 const storePath = join(henryDir, "federation.json");
@@ -112,6 +114,20 @@ function saveStore(s: Store = store): void {
 }
 
 export const identityFingerprint = () => fingerprint(store.identity.publicKey);
+
+/** Machines by identity key, for what is kept the same on all of them (folders.ts). */
+export const machines = {
+  own: (): string | undefined => store?.identity.publicKey,
+  keyOf: (name: string): string | undefined => store?.peers.find((p) => p.name === name)?.publicKey,
+  nameOf: (key: string): string | undefined => store?.peers.find((p) => p.publicKey === key)?.name,
+};
+
+/** To every paired machine this one is linked with, in whichever direction the link was dialed.
+ * Two machines that both listen get it twice, which is harmless for a whole tree. */
+export function toPeers(msg: ServerMessage): void {
+  for (const l of links.values()) if (l.status === "connected") l.send(msg as FedRequest);
+  for (const c of inbound) if (c.open) c.send(msg);
+}
 
 function uniqueName(wanted: string, publicKey: string): string {
   const base = NAME_RE.test(wanted) ? wanted : "peer";
@@ -364,6 +380,7 @@ class Inbound implements Client {
     failures.delete(this.ip);
     this.send({ t: "ok", name: localName(), sig: signTranscript(store.identity, "server", transcript), proof } as unknown as ServerMessage);
     this.send({ type: "state", ...deps.localState() } as ServerMessage);
+    this.send(deps.greeting());
     console.log(`[fed] ${this.peer.name} connected from ${this.ip}`);
     notifyPeers();
   }
@@ -439,7 +456,10 @@ function syncLinks(): void {
     if (!rec.enabled || !rec.url || links.has(rec.publicKey)) continue;
     const link = new PeerLink(rec, { identity: store.identity, name: localName() }, deps, {
       onStatus: () => notifyPeers(),
-      onConnected: () => touch(rec),
+      onConnected: () => {
+        touch(rec);
+        link.send(deps.greeting() as FedRequest);
+      },
     });
     links.set(rec.publicKey, link);
     link.connect();

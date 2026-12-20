@@ -1,5 +1,5 @@
 // WebSocket protocol (/ws) and REST shapes. Every frame is one JSON object with a `type`.
-import type { FolderTree } from "./folders";
+import type { FolderReplica, FolderTree } from "./folders";
 import type { NotesIndex } from "./notes";
 import type { Attention, Flag, HenryConfig, HenryEvent, Mail, Notice, PeerStatus, RepoState, Session, SessionKind, SessionUsage, TalkSay, Topic, Usage } from "./types";
 
@@ -42,7 +42,7 @@ export type ClientMessage =
   /** Start an exited session again in its own row: the same conversation, or a fresh shell in the
    * same directory. This daemon's own sessions only. */
   | { type: "session:resume"; sessionId: string }
-  /** Folders belong to the daemon the window is attached to, whichever machine a session runs on.
+  /** Folders are the same on every paired machine; a window changes them through its own daemon.
    * `id` is made by the window. `before` is the sibling to go before; absent, it goes last. */
   | { type: "folder:create"; id: string; name: string; parentId?: string }
   /** `cwd` null forgets it; `peer` is the machine it is on and goes with it. */
@@ -52,6 +52,8 @@ export type ClientMessage =
   | { type: "folder:delete"; folderId: string }
   /** Keep a session in a folder, or in none (null). */
   | { type: "folder:file"; sessionId: string; folderId: string | null; before?: string }
+  /** Between paired daemons only, both ways: the whole folder tree as this machine has it. */
+  | { type: "folders:sync"; replica: FolderReplica }
   /** End a Claude session's process and start it again on the same conversation, in the same tab
    * and permission mode (sleep.ts restart): new MCP tools, settings and CLAUDE.md are read again. */
   | { type: "session:restart"; sessionId: string }
@@ -135,6 +137,7 @@ export type ServerMessage =
   | { type: "topics:update"; topics: Topic[] }
   /** The whole tree, to windows only. */
   | { type: "folders:update"; folders: FolderTree }
+  | { type: "folders:sync"; replica: FolderReplica }
   /** A page of notes got its first words, lost its last, or its pinned lines changed. */
   | { type: "notes:update"; notes: NotesIndex }
   | { type: "repo:diff"; sessionId: string; repoPath: string; diff: string; baseline: string }

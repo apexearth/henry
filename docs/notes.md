@@ -31,6 +31,8 @@ says lands here, nothing here is a task list, and Henry adds nothing to it.
   not a request, with the file's path, and told not to edit it. Past 2,500 characters a page is shown
   by its end and its pinned lines. Of the general page a session is only told where it is, to read
   when the user mentions their notes.
+- **Pages are per machine, though folders are shared** ([folders.md](folders.md)): a folder has a
+  page on each machine you write on it from, and its sessions are shown both.
 - **Folders hold sessions of paired machines, so the page goes to them**: this daemon sends each
   machine the text for its own sessions (`POST /api/notes/context`), when it changes and whenever the
   link comes up, and that machine's hook hands it over, for as long as the two are paired. Both need

@@ -21,6 +21,8 @@ export interface LinkDeps {
   publishSession(sessionId: string, msg: ServerMessage): void;
   /** The merged snapshot windows expect (server.buildState). */
   buildState(): StateSnapshot;
+  /** The paired machine's folder tree, to keep ours the same. */
+  folders(replica: unknown): void;
 }
 
 export interface LinkIdentity {
@@ -320,6 +322,9 @@ export class PeerLink {
         }
         return;
       }
+      case "folders:sync":
+        this.deps.folders(m.replica);
+        return;
       case "peers:update":
       case "ui:build":
         return;

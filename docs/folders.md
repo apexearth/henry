@@ -3,9 +3,19 @@
 Places you make to keep sessions in, nested as deep as you like. Nothing to do with directories
 on disk: grouping the rail on those is "by directory" ([rail.md](rail.md)).
 
-- **One tree per daemon, kept in its DB.** A session is in one folder or none, and folders and the
-  sessions in them stay in the order you put them. The tree holds sessions of paired machines too,
-  by id, so it goes to this daemon's windows and never to a peer: each machine has its own folders.
+- **One tree, the same on every paired machine.** A session is in one folder or none, and folders
+  and the sessions in them stay in the order you put them. The tree holds every machine's sessions,
+  by id. Each daemon keeps it in its DB and sends the whole of it to the machines it is linked to
+  when it changes and when a link comes up; each record goes by the later change, a folder's
+  settings and its place on separate clocks, so a rename on one machine and a move on the other
+  both stand. A folder's directory names its machine by identity key on the wire, so each side
+  sees it as its own or as the other's. Changes made while apart meet when the link is back.
+- **The first time two trees meet**, a folder made on one machine with the name of one on the
+  other, in the same place, is the same folder: the two become one and its notes go on one page.
+  Two folders each moved into the other at once: the later move gives way and goes to the top.
+- **Deleted folders are kept, marked gone,** pointing at where what was in them went, so a session
+  filed into one on a machine that had not heard yet lands there too. A delete is never undone by a
+  later change elsewhere.
 - **The rail shows the tree under "by folder"**: each folder's own sessions, then the folders in
   it, then "unfiled" last with everything in none. It is the one grouping not split by machine; a
   session elsewhere says where it runs. A folder is a band in its name's colour with a folder icon,

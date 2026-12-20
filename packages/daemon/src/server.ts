@@ -262,7 +262,12 @@ sessions.on("update", (session) => broadcast({ type: "session:update", session }
 const sizes = new WeakMap<Client, Map<string, { cols: number; rows: number }>>();
 
 async function handleMessage(client: Client, msg: ClientMessage): Promise<void> {
-  // Folders are this daemon's, whichever machine the session being filed is on, and no peer's business.
+  // Every paired machine keeps the same tree: a peer sends its whole tree, and its windows change
+  // folders through their own daemon, never through ours.
+  if (msg.type === "folders:sync") {
+    if (client.fromPeer) folders.merge(msg.replica);
+    return;
+  }
   if (isFolderMessage(msg)) {
     if (client.fromPeer) return console.error(`[fed] refused ${msg.type} from a peer`);
     return folderMessage(msg);
@@ -690,7 +695,22 @@ export async function startServer(): Promise<void> {
     files.forgetDir(root);
     broadcast({ type: "files:changed", root });
   });
-  federation.init({ handleMessage, localState: peerState, handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"), toWindows: fromLink, publishSession, buildState });
+  federation.init({
+    handleMessage,
+    localState: peerState,
+    handleApi: (req, fromPeer) => handleApi(req, new URL(req.url), fromPeer ? "peer" : "local"),
+    toWindows: fromLink,
+    publishSession,
+    buildState,
+    greeting: () => ({ type: "folders:sync", replica: folders.replica() }),
+    folders: folders.merge,
+  });
+  folders.init({
+    machines: federation.machines,
+    toPeers: federation.toPeers,
+    gone: (id, into, merged) => (merged && into ? notes.mergeInto(id, into) : notes.archive(id)),
+    renamed: notes.renamed,
+  });
   federation.start();
   // After federation: the phone listener resolves the tailnet address the same way it does.
   phone.start((hostname, port, tls) => {

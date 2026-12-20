@@ -12,6 +12,7 @@ process.env.HENRY_HOME = join(tmp, "home");
 process.env.HENRY_PORT = "0";
 const folders = await import("../src/folders");
 const notes = await import("../src/notes");
+const db = await import("../src/db");
 afterAll(() => rmScratch(tmp));
 
 const WORK = "work-0000";
@@ -27,7 +28,8 @@ let paired = true;
 
 beforeEach(() => {
   rmSync(notes.notesDir, { recursive: true, force: true });
-  for (const f of folders.tree().folders) folders.remove(f.id);
+  db.db.exec("DELETE FROM folders; DELETE FROM filed");
+  folders.resetForTests();
   folders.create(WORK, "Work");
   folders.create(API, "The API", WORK);
   for (const x of ["here", "there", "loose"]) folders.file(x, null);

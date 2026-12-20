@@ -9,7 +9,7 @@
 // they speak for the user, and their own tools say when.
 //
 // Your folders (folders.ts) say who is near whom, and a private one is a wall: messages cross it in
-// neither direction, whichever machine they come from. Each machine goes by its own folders.
+// neither direction, whichever machine they come from. Every paired machine has the same folders.
 import { folderDistance, folderOf, folderPath, isClaudeSession, lineage, mayTalk, type FolderTree, type Session } from "@henry/shared";
 import { config } from "./config";
 import * as federation from "./federation";

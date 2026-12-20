@@ -684,6 +684,33 @@ describe("two daemons", () => {
     wa.close();
   }, 30000);
 
+  test("both machines keep the same folders: made, renamed, filed, deleted on either", async () => {
+    const wa = await new Win().open(alpha);
+    const wb = await new Win().open(beta);
+    const on = (d: Daemon, what: string, ok: (f: StateSnapshot["folders"]) => boolean) => waitFor(what, async () => ok((await state(d)).folders) || undefined);
+    wa.send({ type: "folder:create", id: "kept-on-both", name: "Kept" });
+    wa.send({ type: "folder:create", id: "kept-inner-1", name: "Inner", parentId: "kept-on-both" });
+    wa.send({ type: "folder:file", sessionId: betaSession, folderId: "kept-inner-1" });
+    // A directory on beta, as alpha names it, is this machine's own on beta; alpha's own is "alpha" there.
+    wa.send({ type: "folder:update", folderId: "kept-inner-1", cwd: beta.home, peer: "beta" });
+    wa.send({ type: "folder:update", folderId: "kept-on-both", cwd: alpha.home });
+    await on(beta, "beta has alpha's folders", (f) => f?.filed[betaSession]?.folderId === "kept-inner-1" && !!f.folders.find((x) => x.id === "kept-on-both")?.cwd && !!f.folders.find((x) => x.id === "kept-inner-1")?.cwd);
+    const there = (await state(beta)).folders!;
+    expect(there.folders.find((x) => x.id === "kept-inner-1")).toMatchObject({ name: "Inner", parentId: "kept-on-both", cwd: beta.home });
+    expect(there.folders.find((x) => x.id === "kept-inner-1")!.peer).toBeUndefined();
+    expect(there.folders.find((x) => x.id === "kept-on-both")).toMatchObject({ cwd: alpha.home, peer: "alpha" });
+
+    wb.send({ type: "folder:update", folderId: "kept-on-both", name: "Kept on both" });
+    wb.send({ type: "folder:create", id: "made-on-beta", name: "From beta" });
+    await on(alpha, "alpha sees beta's rename and folder", (f) => f?.folders.find((x) => x.id === "kept-on-both")?.name === "Kept on both" && !!f.folders.find((x) => x.id === "made-on-beta"));
+    wb.send({ type: "folder:delete", folderId: "kept-inner-1" });
+    await on(alpha, "the delete reaches alpha, and the session moves up", (f) => !f?.folders.find((x) => x.id === "kept-inner-1") && f?.filed[betaSession]?.folderId === "kept-on-both");
+    wa.send({ type: "folder:file", sessionId: betaSession, folderId: null });
+    await on(beta, "taken out of folders on beta too", (f) => !!f && !f.filed[betaSession]);
+    wa.close();
+    wb.close();
+  }, 30000);
+
   test("re-pointing a peer redials the new address without pairing again", async () => {
     const wrong = `127.0.0.1:${beta.fedPort + 1000}`;
     expect((await post(alpha, "/api/federation/peer/url", { name: "beta", address: wrong })).status).toBe(200);

@@ -1,5 +1,5 @@
-// Folders: where you keep sessions. One tree per daemon, holding its own sessions and those of
-// paired machines alike. The daemon (daemon/src/folders.ts) and the rail both reason about it here.
+// Folders: where you keep sessions. One tree, the same on every paired machine, holding the
+// sessions of all of them alike. The daemon (daemon/src/folders.ts) and the rail both reason about it here.
 
 export interface Folder {
   id: string;
@@ -68,4 +68,41 @@ export function folderDistance(tree: FolderTree, a: string, b: string): number {
   let shared = 0;
   while (shared < x.length && x[shared] === y[shared]) shared++;
   return shared ? x.length + y.length - 2 * shared : Infinity;
+}
+
+// ---- the same tree on every paired machine ----
+// Each daemon keeps the whole tree and sends it to the machines it is linked to; each record goes by
+// the later of two changes. A folder's name and settings and its place change on their own clocks,
+// so a rename on one machine and a reorder on the other both stand. Nothing is ever really deleted:
+// a deleted folder stays as `gone`, pointing at where its contents went.
+
+/** A folder as it crosses machines: `machine` is the identity key of where it starts sessions. */
+export interface FolderRecord {
+  id: string;
+  name: string;
+  parentId?: string;
+  pos: number;
+  cwd?: string;
+  machine?: string;
+  private?: boolean;
+  /** Deleted, or merged into a folder of the same name: what was in it is in `into` (or at the top). */
+  gone?: boolean;
+  into?: string;
+  /** When the name, settings or `gone` last changed. */
+  stamp: number;
+  /** When `parentId` or `pos` last changed. */
+  placed: number;
+}
+
+/** Where one session is kept; `folderId` "" when it was taken out of folders. */
+export interface FiledRecord {
+  sessionId: string;
+  folderId: string;
+  pos: number;
+  stamp: number;
+}
+
+export interface FolderReplica {
+  folders: FolderRecord[];
+  filed: FiledRecord[];
 }

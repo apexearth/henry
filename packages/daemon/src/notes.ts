@@ -154,6 +154,18 @@ export function archive(folderId: string): void {
   renameSync(path, join(archiveDir, fileName(folderById(folders.tree(), folderId)!)));
 }
 
+/** Two folders became one (the same folder made on two machines): its page goes on the other's. */
+export function mergeInto(from: string, into: string): void {
+  const path = pathOf(from);
+  if (!path || !existsSync(path)) return;
+  const text = read(path);
+  if (text.trim()) {
+    const now = read(pathOf(into));
+    save(into, now.trim() ? `${now.endsWith("\n") ? now : `${now}\n`}\n${text}` : text, version(now), true);
+  }
+  rmSync(path);
+}
+
 /** Call after a folder is renamed: its file goes by the new name. */
 export function renamed(folderId: string): void {
   const f = folderById(folders.tree(), folderId);

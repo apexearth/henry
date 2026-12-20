@@ -2,7 +2,7 @@
 // later milestones only add queries here.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { isSyntheticPrompt, type Attention, type Flag, type Folder, type FolderTree, type HenryEvent, type Mail, type Session, type SessionUsage } from "@henry/shared";
+import { isSyntheticPrompt, type Attention, type Flag, type HenryEvent, type Mail, type Session, type SessionUsage } from "@henry/shared";
 import { henryDir } from "./config";
 
 export const dbPath = join(henryDir, "henry.db");
@@ -182,6 +182,11 @@ db.exec("DROP TABLE IF EXISTS note_checks");
 {
   const cols = new Set((db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("host")) db.exec("ALTER TABLE sessions ADD COLUMN host TEXT");
+  // folders.ts keeps the tree the same on paired machines: a clock per record, and deleted ones kept.
+  const fcols = new Set((db.prepare("PRAGMA table_info(folders)").all() as { name: string }[]).map((c) => c.name));
+  for (const c of ["stamp INTEGER NOT NULL DEFAULT 0", "placed INTEGER NOT NULL DEFAULT 0", "machine TEXT", "gone INTEGER NOT NULL DEFAULT 0", "gone_into TEXT"])
+    if (!fcols.has(c.split(" ")[0]!)) db.exec(`ALTER TABLE folders ADD COLUMN ${c}`);
+  if (!(db.prepare("PRAGMA table_info(filed)").all() as { name: string }[]).some((c) => c.name === "stamp")) db.exec("ALTER TABLE filed ADD COLUMN stamp INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("kind")) db.exec("ALTER TABLE sessions ADD COLUMN kind TEXT");
   if (!cols.has("claude_active")) db.exec("ALTER TABLE sessions ADD COLUMN claude_active INTEGER");
   // Set when the user closes an exited session: it stays for its events but never returns to the rail.
@@ -560,46 +565,70 @@ export function listOpenAttention(): Attention[] {
 
 // ---- folders ----
 
-export function folderTree(): FolderTree {
-  const rows = db.prepare("SELECT * FROM folders ORDER BY pos, rowid").all() as { id: string; name: string; parent_id: string | null; cwd: string | null; peer: string | null; private: number }[];
-  const filed = db.prepare("SELECT * FROM filed").all() as { session_id: string; folder_id: string; pos: number }[];
-  return {
-    folders: rows.map((r) => ({ id: r.id, name: r.name, parentId: r.parent_id ?? undefined, cwd: r.cwd ?? undefined, peer: r.peer ?? undefined, private: r.private === 1 || undefined })),
-    filed: Object.fromEntries(filed.map((r) => [r.session_id, { folderId: r.folder_id, pos: r.pos }])),
-  };
+/** A folder as this daemon keeps it: `peer` is the machine by its name here, `machine` its key when
+ * it came from elsewhere. Deleted ones stay, as `gone`. */
+export interface FolderRow {
+  id: string;
+  name: string;
+  parentId?: string;
+  pos: number;
+  cwd?: string;
+  peer?: string;
+  machine?: string;
+  private?: boolean;
+  gone?: boolean;
+  into?: string;
+  stamp: number;
+  placed: number;
 }
 
-export function insertFolder(f: Folder, pos: number): void {
-  db.prepare("INSERT INTO folders (id, name, parent_id, pos) VALUES (?, ?, ?, ?)").run(f.id, f.name, f.parentId ?? null, pos);
+type FolderSql = { id: string; name: string; parent_id: string | null; pos: number; cwd: string | null; peer: string | null; machine: string | null; private: number; gone: number; gone_into: string | null; stamp: number; placed: number };
+
+export function folderRows(): FolderRow[] {
+  return (db.prepare("SELECT * FROM folders ORDER BY pos, id").all() as FolderSql[]).map((r) => ({
+    id: r.id,
+    name: r.name,
+    parentId: r.parent_id ?? undefined,
+    pos: r.pos,
+    cwd: r.cwd ?? undefined,
+    peer: r.peer ?? undefined,
+    machine: r.machine ?? undefined,
+    private: r.private === 1 || undefined,
+    gone: r.gone === 1 || undefined,
+    into: r.gone_into ?? undefined,
+    stamp: r.stamp,
+    placed: r.placed,
+  }));
 }
 
-export function updateFolder(f: Folder): void {
-  db.prepare("UPDATE folders SET name = ?, cwd = ?, peer = ?, private = ? WHERE id = ?").run(f.name, f.cwd ?? null, f.peer ?? null, f.private ? 1 : 0, f.id);
+export function putFolder(f: FolderRow): void {
+  db.prepare(
+    `INSERT INTO folders (id, name, parent_id, pos, cwd, peer, machine, private, gone, gone_into, stamp, placed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id, pos = excluded.pos, cwd = excluded.cwd, peer = excluded.peer,
+       machine = excluded.machine, private = excluded.private, gone = excluded.gone, gone_into = excluded.gone_into, stamp = excluded.stamp, placed = excluded.placed`,
+  ).run(f.id, f.name, f.parentId ?? null, f.pos, f.cwd ?? null, f.peer ?? null, f.machine ?? null, f.private ? 1 : 0, f.gone ? 1 : 0, f.into ?? null, f.stamp, f.placed);
 }
 
-export function deleteFolder(id: string): void {
-  db.prepare("DELETE FROM folders WHERE id = ?").run(id);
+/** `folderId` "" is a session taken out of folders: kept, so that it stays out on every machine. */
+export interface FiledRow {
+  sessionId: string;
+  folderId: string;
+  pos: number;
+  stamp: number;
 }
 
-/** These folders, in this order, are what `parentId` holds. */
-export function placeFolders(parentId: string | null, ids: string[]): void {
-  const q = db.prepare("UPDATE folders SET parent_id = ?, pos = ? WHERE id = ?");
-  db.transaction(() => ids.forEach((id, i) => q.run(parentId, i, id)))();
+export function filedRows(): FiledRow[] {
+  return (db.prepare("SELECT * FROM filed").all() as { session_id: string; folder_id: string; pos: number; stamp: number }[]).map((r) => ({ sessionId: r.session_id, folderId: r.folder_id, pos: r.pos, stamp: r.stamp }));
 }
 
-export function placeSessions(folderId: string, ids: string[]): void {
-  const q = db.prepare("INSERT INTO filed (session_id, folder_id, pos) VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET folder_id = excluded.folder_id, pos = excluded.pos");
-  db.transaction(() => ids.forEach((id, i) => q.run(id, folderId, i)))();
-}
-
-export function unfile(ids: string[]): void {
-  const q = db.prepare("DELETE FROM filed WHERE session_id = ?");
-  db.transaction(() => ids.forEach((id) => q.run(id)))();
+export function putFiled(rows: FiledRow[]): void {
+  const q = db.prepare("INSERT INTO filed (session_id, folder_id, pos, stamp) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET folder_id = excluded.folder_id, pos = excluded.pos, stamp = excluded.stamp");
+  db.transaction(() => rows.forEach((r) => q.run(r.sessionId, r.folderId, r.pos, r.stamp)))();
 }
 
 /** This machine's sessions in a folder that you have not closed for good. */
 export function filedSessions(): Session[] {
-  return (db.prepare("SELECT s.* FROM sessions s JOIN filed f ON f.session_id = s.id WHERE s.dismissed_at IS NULL").all() as SessionRow[]).map(rowToSession);
+  return (db.prepare("SELECT s.* FROM sessions s JOIN filed f ON f.session_id = s.id WHERE f.folder_id <> '' AND s.dismissed_at IS NULL").all() as SessionRow[]).map(rowToSession);
 }
 
 // ---- topics ----

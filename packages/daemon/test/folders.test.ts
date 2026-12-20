@@ -23,8 +23,8 @@ const inside = (folderId: string) =>
 
 // work > (api, web), home
 beforeEach(() => {
-  for (const f of folders.tree().folders) folders.remove(f.id);
-  db.db.exec("DELETE FROM filed");
+  db.db.exec("DELETE FROM folders; DELETE FROM filed");
+  folders.resetForTests();
   folders.create(ids.work, "Work");
   folders.create(ids.api, "API", ids.work);
   folders.create(ids.web, "Web", ids.work);
@@ -132,5 +132,103 @@ describe("near and private", () => {
     expect(mayTalk(t(), lead!.id, api!.id)).toBe(false);
     expect(folderDistance(t(), web!.id, api!.id)).toBe(2);
     expect(folderDistance(t(), loose!.id, api!.id)).toBe(Infinity);
+  });
+});
+
+describe("the same tree on another machine", () => {
+  const sent: unknown[] = [];
+  const gone: [string, string | undefined, boolean][] = [];
+  folders.init({
+    machines: { own: () => "KEY-HERE", keyOf: (n) => (n === "pc" ? "KEY-PC" : undefined), nameOf: (k) => (k === "KEY-PC" ? "pc" : undefined) },
+    toPeers: (m) => sent.push(m),
+    gone: (id, into, merged) => gone.push([id, into, merged]),
+  });
+  const theirs = () => structuredClone(folders.replica());
+  const rec = (id: string, name: string, extra: object = {}) => ({ id, name, pos: 0, stamp: 1, placed: 1, ...extra });
+  const settle = () => new Promise((ok) => setTimeout(ok, 150));
+
+  test("the first time two trees meet, folders of the same name in the same place become one", async () => {
+    folders.file("s-here", ids.api);
+    folders.merge({
+      folders: [rec("aaa-work-pc", "work"), rec("pc-api-0000", "API", { parentId: "aaa-work-pc" }), rec("pc-only-000", "Games")],
+      filed: [{ sessionId: "s-pc", folderId: "pc-api-0000", pos: 0, stamp: 1 }],
+    });
+    // "aaa-work-pc" is the lower id: it is what both become. Its API and ours are the same folder too.
+    expect(names().sort()).toEqual(["Games", "Home", "work"]);
+    expect(names("aaa-work-pc")).toEqual(["API", "Web"]);
+    const api = folders.tree().folders.find((f) => f.name === "API")!.id;
+    expect(api).toBe(ids.api);
+    expect(inside(api).sort()).toEqual(["s-here", "s-pc"]);
+    expect(gone).toContainEqual([ids.work, "aaa-work-pc", true]);
+    expect(gone).toContainEqual(["pc-api-0000", ids.api, true]);
+    sent.length = 0;
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("the later change wins, a rename and a move each on their own clock", () => {
+    const r = theirs();
+    const api = r.folders.find((f) => f.id === ids.api)!;
+    api.name = "Gateway";
+    api.stamp = Date.now() + 10_000;
+    folders.move(ids.api, ids.home);
+    folders.merge(r);
+    expect(folderById(folders.tree(), ids.api)).toMatchObject({ name: "Gateway", parentId: ids.home });
+    const old = theirs();
+    old.folders.find((f) => f.id === ids.api)!.name = "Too late";
+    old.folders.find((f) => f.id === ids.api)!.stamp = 5;
+    folders.merge(old);
+    expect(folderById(folders.tree(), ids.api)!.name).toBe("Gateway");
+  });
+
+  test("a folder deleted there is deleted here, and what was filed in it here moves where its contents went", () => {
+    folders.file("late", ids.api);
+    const r = theirs();
+    const api = r.folders.find((f) => f.id === ids.api)!;
+    Object.assign(api, { gone: true, into: ids.work, stamp: Date.now() + 20_000 });
+    folders.merge(r);
+    expect(folderById(folders.tree(), ids.api)).toBeUndefined();
+    expect(folders.tree().filed.late?.folderId).toBe(ids.work);
+    expect(gone.at(-1)).toEqual([ids.api, ids.work, false]);
+    // A change to its name made later elsewhere does not bring it back.
+    const again = theirs();
+    Object.assign(again.folders.find((f) => f.id === ids.api)!, { gone: undefined, name: "back?", stamp: Date.now() + 99_000 });
+    folders.merge(again);
+    expect(folderById(folders.tree(), ids.api)).toBeUndefined();
+  });
+
+  test("each moved into the other on two machines at once: the later move gives way", () => {
+    folders.move(ids.home, ids.web);
+    const r = theirs();
+    Object.assign(r.folders.find((f) => f.id === ids.work)!, { parentId: ids.home, placed: Date.now() + 30_000 });
+    folders.merge(r);
+    const t = folders.tree();
+    expect(folderById(t, ids.work)!.parentId).toBeUndefined();
+    expect(folderPath(t, folderById(t, ids.home))).toBe("Work / Web / Home");
+  });
+
+  test("a directory names its machine by key on the wire and by name here", () => {
+    folders.update(ids.web, { cwd: "/w", peer: "pc" });
+    folders.update(ids.home, { cwd: "/h" });
+    const r = theirs();
+    expect(r.folders.find((f) => f.id === ids.web)!.machine).toBe("KEY-PC");
+    expect(r.folders.find((f) => f.id === ids.home)!.machine).toBe("KEY-HERE");
+    Object.assign(r.folders.find((f) => f.id === ids.web)!, { machine: "KEY-HERE", stamp: Date.now() + 40_000 });
+    Object.assign(r.folders.find((f) => f.id === ids.home)!, { machine: "KEY-THIRD", stamp: Date.now() + 40_000 });
+    folders.merge(r);
+    expect(folderById(folders.tree(), ids.web)!.peer).toBeUndefined();
+    expect(folderById(folders.tree(), ids.home)!.peer).toBe("machine KEY-THIR");
+    expect(theirs().folders.find((f) => f.id === ids.home)!.machine).toBe("KEY-THIRD");
+  });
+
+  test("the same tree is not sent back; a tree that is not one is ignored", async () => {
+    await settle();
+    sent.length = 0;
+    folders.merge(theirs());
+    folders.merge({ folders: "nope" });
+    folders.merge({ folders: [{ id: "../x", name: 1 }], filed: [] });
+    await settle();
+    expect(sent).toHaveLength(0);
+    expect(folderById(folders.tree(), "../x")).toBeUndefined();
   });
 });
