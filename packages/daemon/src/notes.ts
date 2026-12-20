@@ -1,7 +1,8 @@
 // The user's notes: markdown files under <henry home>/notes, one per folder and a general one. No
 // agent writes here, and nothing here asks for anything. A session is shown its folder's page with
-// its next prompt after the page changes. Folders are this daemon's and hold sessions of paired
-// machines too, so a page goes over the link to the machine whose hook will hand it over.
+// its next prompt after the page changes. Folders are the same on every paired machine, and so are
+// the pages: each has a clock, a page written on one machine goes to the others, and the later of
+// two wins, the one it replaced kept under "earlier…".
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
@@ -17,32 +18,28 @@ const historyDir = join(notesDir, "history");
 const MAX_PAGE = 256 * 1024;
 /** Of one page, in a prompt's context: the end of it, where the newest lines are. */
 const SHOWN = 2_500;
-/** What a paired machine may say for one session. */
-const MAX_REMOTE = 12_000;
+/** A machine whose clock runs ahead would otherwise win every change for as long. */
+const MAX_AHEAD_MS = 24 * 3_600_000;
 const KEEP_COPIES = 60;
 
 export interface Deps {
   local(): Session[];
-  peerSessions(): Session[];
-  me(): string;
-  /** POST /api/notes/context to that machine; undefined when it is not connected. */
-  post(machine: string, body: unknown): Promise<Response> | undefined;
-  /** Still paired, and not paused. */
-  paired(machine: string): boolean;
+  /** To every linked machine. */
+  toPeers(msg: ServerMessage): void;
 }
 const real: Deps = {
   local: () => sessions.list(),
-  peerSessions: () => federation.peerSessions(),
-  me: () => federation.localName(),
-  post: (machine, body) => federation.linkNamed(machine)?.http("POST", "/api/notes/context", JSON.stringify(body)),
-  paired: (machine) => federation.statuses().some((p) => p.name === machine && p.enabled),
+  toPeers: (msg) => {
+    folders.flush();
+    federation.toPeers(msg);
+  },
 };
 let deps = real;
 export function setDepsForTests(d: Partial<Deps>): void {
   deps = { ...real, ...d };
   told.clear();
-  sent.clear();
-  remote.clear();
+  clocks = undefined;
+  clock = 0;
   shown = "{}";
 }
 
@@ -130,19 +127,22 @@ export function save(id: string, text: string, base: string, keep = false): Save
   if (now === text) return { ok: true, version: version(now) };
   if (version(now) !== base) return { ok: false, status: 409, error: "changed elsewhere", text: now, version: version(now) };
   mkdirSync(notesDir, { recursive: true, mode: 0o700 });
-  if (now.trim()) {
-    const copies = copiesOf(id);
-    const first = join(copies, `${day()}.md`);
-    const copy = !existsSync(first) ? first : keep ? replacedCopy(copies) : undefined;
-    if (copy) {
-      mkdirSync(copies, { recursive: true, mode: 0o700 });
-      write(copy, now);
-      for (const d of days(id).slice(KEEP_COPIES)) rmSync(join(copies, `${d}.md`), { force: true });
-    }
-  }
+  keepCopy(id, now, keep);
   write(path, text);
   changed();
   return { ok: true, version: version(text) };
+}
+
+/** Before the day's first change a copy of the page, and whenever a whole text is replaced. */
+function keepCopy(id: string, now: string, replaced: boolean): void {
+  if (!now.trim()) return;
+  const copies = copiesOf(id);
+  const first = join(copies, `${day()}.md`);
+  const copy = !existsSync(first) ? first : replaced ? replacedCopy(copies) : undefined;
+  if (!copy) return;
+  mkdirSync(copies, { recursive: true, mode: 0o700 });
+  write(copy, now);
+  for (const d of days(id).slice(KEEP_COPIES)) rmSync(join(copies, `${d}.md`), { force: true });
 }
 
 /** Call before the folder goes: its page is kept in the archive. */
@@ -181,14 +181,14 @@ export function index(): NotesIndex {
 
 let shown = "{}";
 /** A page or the folder tree changed. */
-export function changed(): void {
+export function changed(page?: string): void {
+  stampChanges();
   const notes = index();
   const key = JSON.stringify(notes);
-  if (key !== shown) {
+  if (key !== shown || page) {
     shown = key;
-    emit({ type: "notes:update", notes });
+    emit({ type: "notes:update", notes, ...(page ? { page } : {}) });
   }
-  push();
 }
 
 let watcher: FSWatcher | undefined;
@@ -232,17 +232,14 @@ function describe(s: Session, files: string[]): string {
   const general = pathOf(GENERAL)!;
   const hasGeneral = !!peek(general).text.trim();
   if (!own.length && !hasGeneral) return "";
-  const where = s.peer ? ` on ${deps.me()} (henry_fetch_file can copy it here)` : "";
   const out = ["[Henry, background, not a request] The user's own notes, which they write for themselves. Take them into account where they bear on your work, but do not act on one unless asked, and never edit the files."];
-  for (const { f, path, text } of own) out.push(`Notes on the folder "${folderPath(tree, f)}", from ${path}${where}:\n<user-notes>\n${excerpt(text)}\n</user-notes>`);
-  if (hasGeneral) out.push(`Their general notes are in ${general}${where}; read them only if the user refers to their notes.`);
+  for (const { f, path, text } of own) out.push(`Notes on the folder "${folderPath(tree, f)}", from ${path}:\n<user-notes>\n${excerpt(text)}\n</user-notes>`);
+  if (hasGeneral) out.push(`Their general notes are in ${general}; read them only if the user refers to their notes.`);
   return out.join("\n");
 }
 
 /** What each session was last shown, so it is shown again only once that changes. */
 const told = new Map<string, string>();
-/** By machine, what its folders' notes say to sessions here. */
-const remote = new Map<string, Record<string, string>>();
 
 /** Claude started, or its context was cleared or compacted: it no longer knows what it was shown. */
 export const forget = (sessionId: string): void => void told.delete(sessionId);
@@ -251,48 +248,104 @@ export const forget = (sessionId: string): void => void told.delete(sessionId);
 export function contextFor(sessionId: string): string | undefined {
   const s = deps.local().find((x) => x.id === sessionId);
   if (!s || s.command === "external") return undefined;
-  // A machine you forgot or paused has no more say.
-  for (const machine of remote.keys()) if (!deps.paired(machine)) remote.delete(machine);
-  const text = [describe(s, list(notesDir)), ...[...remote.values()].map((r) => r[sessionId] ?? "")].filter(Boolean).join("\n\n");
+  const text = describe(s, list(notesDir));
   const before = told.get(sessionId) ?? "";
   if (text === before) return undefined;
   told.set(sessionId, text);
   return text || "[Henry, background, not a request] The user's notes you were shown earlier no longer apply: they were cleared, or this session left that folder.";
 }
 
-/** What each machine was last sent. */
-const sent = new Map<string, string>();
+// ---- the same pages on every paired machine ----
 
-/** Give each connected machine the notes for its sessions. `again` after a link comes up, since the
- * machine at the other end may have restarted and forgotten. */
-export function push(again = false): void {
-  const files = list(notesDir);
-  const by = new Map<string, Record<string, string>>();
-  for (const s of deps.peerSessions()) {
-    const forPeer = by.get(s.peer!) ?? {};
-    by.set(s.peer!, forPeer);
-    const text = folderOf(folders.tree(), s.id) ? describe(s, files) : "";
-    if (text) forPeer[s.id] = text;
+/** Each page's clock, and the text it was last known by: a page that differs was written here since. */
+interface Clock {
+  stamp: number;
+  version: string;
+  /** The version both machines last had in common; none before the two copies first met. */
+  base?: string;
+}
+const clocksPath = (): string => join(notesDir, ".clocks.json");
+let clocks: Record<string, Clock> | undefined;
+let clock = 0;
+function clocksNow(): Record<string, Clock> {
+  if (!clocks) {
+    try {
+      clocks = JSON.parse(readFileSync(clocksPath(), "utf8")) as Record<string, Clock>;
+    } catch {
+      clocks = {};
+    }
+    for (const c of Object.values(clocks)) clock = Math.max(clock, c.stamp);
   }
-  for (const [machine, notes] of by) {
-    const key = JSON.stringify(notes);
-    // Nothing to say, and nothing said before that needs taking back.
-    if (sent.get(machine) === key && !again) continue;
-    if (key === "{}" && !sent.has(machine) && !again) continue;
-    sent.set(machine, key);
-    const fail = () => void (sent.get(machine) === key && sent.delete(machine));
-    const going = deps.post(machine, { notes });
-    if (!going) fail();
-    // An older Henry there refuses it; its sessions simply go without.
-    else going.catch(fail);
+  return clocks;
+}
+function setClock(id: string, c: Clock): void {
+  clocksNow()[id] = c;
+  mkdirSync(notesDir, { recursive: true, mode: 0o700 });
+  write(clocksPath(), JSON.stringify(clocks));
+}
+const tick = (): number => (clock = Math.max(Date.now(), clock + 1));
+const ids = (): string[] => [GENERAL, ...folders.tree().folders.map((f) => f.id)];
+
+function pageMessage(id: string, text: string): ServerMessage {
+  const { stamp, base } = clocksNow()[id]!;
+  return { type: "notes:page", id, text, stamp, ...(base ? { base } : {}) };
+}
+
+/** Pages written here since they were last seen, by a window, an editor or a merge: a new clock,
+ * and off to the other machines. */
+function stampChanges(): void {
+  const files = list(notesDir);
+  for (const id of ids()) {
+    const { text, version: v } = peek(pathOf(id, files)!);
+    const c = clocksNow()[id];
+    if (v === "unreadable" || c?.version === v || (!c && !text)) continue;
+    setClock(id, { ...c, stamp: tick(), version: v });
+    deps.toPeers(pageMessage(id, text));
   }
 }
 
-/** POST /api/notes/context: a paired machine's whole say, in place of its last. */
-export function fromPeer(machine: string, body: unknown): boolean {
-  const notes = (body as { notes?: unknown } | null)?.notes;
-  if (!machine || !notes || typeof notes !== "object" || Array.isArray(notes)) return false;
-  const here = new Set(deps.local().map((s) => s.id));
-  remote.set(machine, Object.fromEntries(Object.entries(notes).filter((e): e is [string, string] => here.has(e[0]) && typeof e[1] === "string").map(([id, t]) => [id, t.slice(0, MAX_REMOTE)])));
-  return true;
+/** For a link that just came up: every page that was ever written. */
+export function greeting(): ServerMessage[] {
+  stampChanges();
+  return ids().flatMap((id) => (clocksNow()[id] ? [pageMessage(id, read(pathOf(id)))] : []));
+}
+
+/** A page as a paired machine has it. */
+export function fromPeer(raw: unknown): void {
+  const m = raw as { id?: unknown; text?: unknown; stamp?: unknown; base?: unknown };
+  if (typeof m.id !== "string" || typeof m.text !== "string" || typeof m.stamp !== "number" || !Number.isFinite(m.stamp)) return;
+  const id = m.id;
+  const path = pathOf(id);
+  // A folder this machine has not heard of yet; the page comes again with the next change.
+  if (!path || Buffer.byteLength(m.text) > MAX_PAGE) return;
+  stampChanges();
+  const stamp = Math.min(m.stamp, Date.now() + MAX_AHEAD_MS);
+  clock = Math.max(clock, stamp);
+  const now = read(path);
+  const c = clocksNow()[id];
+  const theirs = m.text;
+  const base = typeof m.base === "string" ? m.base : undefined;
+  if (now === theirs) return setClock(id, { stamp: Math.max(stamp, c?.stamp ?? 0), version: version(now), base: version(now) });
+  // Written over what is here: theirs is simply newer.
+  if (!now.trim() || base === version(now)) return replace(id, path, now, theirs, Math.max(stamp, (c?.stamp ?? 0) + 1), false);
+  // What they have is what we had in common, and ours was written since: they catch up.
+  if (c?.base && c.base === version(theirs)) return deps.toPeers(pageMessage(id, now));
+  // The two copies never met, so each was written apart: keep both, on one page.
+  if (!c?.base && !base && theirs.trim()) {
+    const both = now.includes(theirs.trim()) ? now : theirs.includes(now.trim()) ? theirs : `${now.endsWith("\n") ? now : `${now}\n`}\n${theirs}`;
+    return replace(id, path, now, both, tick(), true);
+  }
+  // Both changed since they last agreed: the later stands, the other is kept under "earlier…".
+  const mine = c?.stamp ?? 0;
+  if (mine > stamp || (mine === stamp && (c?.version ?? "") > version(theirs))) return deps.toPeers(pageMessage(id, now));
+  replace(id, path, now, theirs, stamp, false);
+}
+
+function replace(id: string, path: string, now: string, text: string, stamp: number, send: boolean): void {
+  mkdirSync(notesDir, { recursive: true, mode: 0o700 });
+  keepCopy(id, now, true);
+  write(path, text);
+  setClock(id, { stamp, version: version(text), base: version(text) });
+  if (send) deps.toPeers(pageMessage(id, text));
+  changed(id);
 }

@@ -66,12 +66,15 @@ export function NotesHost() {
     window.addEventListener(OPEN_NOTES, onOpen);
     window.addEventListener(CLOSE_NOTES, close);
     window.addEventListener("pagehide", saveAllNotes);
+    const reread = () => void loadNotes();
+    window.addEventListener("henry:notes-changed", reread);
     // The native menu's own key opens the session picker, which would be behind the notes.
     const offMenu = onMenu("new-session", close);
     return () => {
       window.removeEventListener(OPEN_NOTES, onOpen);
       window.removeEventListener(CLOSE_NOTES, close);
       window.removeEventListener("pagehide", saveAllNotes);
+      window.removeEventListener("henry:notes-changed", reread);
       offMenu();
     };
   }, []);

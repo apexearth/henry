@@ -650,7 +650,7 @@ describe("two daemons", () => {
     wa.close();
   }, 30000);
 
-  test("notes on alpha's folder reach beta's session in it; the pages themselves are no peer's", async () => {
+  test("notes are the same pages on both machines, and their sessions are shown them; no peer reads them over http", async () => {
     const wa = await new Win().open(alpha);
     wa.send({ type: "folder:create", id: "bridge-folder", name: "Bridge" });
     wa.send({ type: "folder:file", sessionId: betaSession, folderId: "bridge-folder" });
@@ -664,8 +664,17 @@ describe("two daemons", () => {
       const text = ((await r.json()) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
       return text?.includes("two coins") ? text : undefined;
     });
-    expect(shown).toContain("on alpha");
-    expect((await state(beta)).notes).toEqual({});
+    // From beta's own copy of the page.
+    expect(shown).toContain(beta.home);
+    expect((await state(beta)).notes).toEqual({ "bridge-folder": { pins: [] } });
+    // Written on beta, it is alpha's page too, and alpha's windows are told to read it again.
+    const onBeta = ((await (await fetch(`${beta.base}/api/notes`)).json()) as { pages: { id: string; text: string; version: string }[] }).pages.find((p) => p.id === "bridge-folder")!;
+    expect(onBeta.text).toBe("the toll is two coins");
+    expect((await post(beta, "/api/notes", { id: "bridge-folder", text: "! the toll is three coins", base: onBeta.version })).status).toBe(200);
+    expect((await wa.next("notes:update", (m) => m.page === "bridge-folder")).notes["bridge-folder"]).toEqual({ pins: ["the toll is three coins"] });
+    const onAlpha = ((await (await fetch(`${alpha.base}/api/notes`)).json()) as { pages: { id: string; text: string; days: string[] }[] }).pages.find((p) => p.id === "bridge-folder")!;
+    expect(onAlpha.text).toBe("! the toll is three coins");
+    expect(onAlpha.days.length).toBeGreaterThan(0);
 
     const alphaId = (JSON.parse(readFileSync(join(alpha.home, "federation.json"), "utf8")) as { identity: IdentityKeys }).identity;
     const asAlpha = await rawPeer((await fedStatus(alpha)).peers.find((p) => p.name === "beta")!.url!, alphaId, "alpha");
@@ -680,7 +689,6 @@ describe("two daemons", () => {
       for (const key of ["config", "folders", "notes", "peers"]) expect(given).not.toHaveProperty(key);
     }
     asAlpha.close();
-    expect((await post(beta, "/api/notes/context", { notes: { [betaSession]: "x" } })).status).toBe(403);
     wa.close();
   }, 30000);
 

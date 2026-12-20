@@ -25,15 +25,16 @@ says lands here, nothing here is a task list, and Henry adds nothing to it.
   only, and words for it that had not been saved yet go on the general page.
 - **They are plain markdown files** in `<henry home>/notes`, named after the folder and found by the
   end of its id, so a renamed folder keeps its page; `archive/` and `history/` sit beside them. An
-  edit made in another editor is picked up. The only copies are on this machine's disk.
+  edit made in another editor is picked up. Each paired machine has its own copy of every page.
 - **Sessions are shown their folder's page**, and those of the folders around it, with the next
   prompt after it changes or after Claude's context is cleared or compacted: labelled as background,
   not a request, with the file's path, and told not to edit it. Past 2,500 characters a page is shown
   by its end and its pinned lines. Of the general page a session is only told where it is, to read
   when the user mentions their notes.
-- **Pages are per machine, though folders are shared** ([folders.md](folders.md)): a folder has a
-  page on each machine you write on it from, and its sessions are shown both.
-- **Folders hold sessions of paired machines, so the page goes to them**: this daemon sends each
-  machine the text for its own sessions (`POST /api/notes/context`), when it changes and whenever the
-  link comes up, and that machine's hook hands it over, for as long as the two are paired. Both need
-  this version. The pages themselves are for this daemon's windows; a peer asking for them is refused.
+- **The pages are the same on every paired machine**, like the folders ([folders.md](folders.md)).
+  A page written on one, in a window or an editor, goes to the others at once and whenever a link
+  comes up; open windows there read it again. Each page has a clock and remembers the text the
+  machines last had in common (`.clocks.json`): an edit made over that text simply replaces it;
+  two made apart, the later stands; either way the text replaced is kept under "earlier…". The
+  first time two machines' copies of a page meet, both texts are kept, one after the other. A peer
+  still never reads pages over http: they cross only as `notes:page` on the link.

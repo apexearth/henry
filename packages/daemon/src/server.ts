@@ -171,7 +171,12 @@ export function buildState(): StateSnapshot {
  * have restarted, and needs our notes for its sessions again. */
 function fromLink(msg: ServerMessage): void {
   toWindows(msg);
-  if (msg.type === "state") notes.push(true);
+}
+
+/** What every paired machine keeps the same, from one of them: folders first, so a page finds its folder. */
+function fromMachine(msg: Extract<ServerMessage, { type: "folders:sync" | "notes:page" }>): void {
+  if (msg.type === "folders:sync") folders.merge(msg.replica);
+  else notes.fromPeer(msg);
 }
 
 /** What a peer is shown: our sessions, repos, flags, usage, topics. Never the config (keys). */
@@ -264,8 +269,8 @@ const sizes = new WeakMap<Client, Map<string, { cols: number; rows: number }>>()
 async function handleMessage(client: Client, msg: ClientMessage): Promise<void> {
   // Every paired machine keeps the same tree: a peer sends its whole tree, and its windows change
   // folders through their own daemon, never through ours.
-  if (msg.type === "folders:sync") {
-    if (client.fromPeer) folders.merge(msg.replica);
+  if (msg.type === "folders:sync" || msg.type === "notes:page") {
+    if (client.fromPeer) fromMachine(msg);
     return;
   }
   if (isFolderMessage(msg)) {
@@ -702,8 +707,8 @@ export async function startServer(): Promise<void> {
     toWindows: fromLink,
     publishSession,
     buildState,
-    greeting: () => ({ type: "folders:sync", replica: folders.replica() }),
-    folders: folders.merge,
+    greeting: () => [{ type: "folders:sync", replica: folders.replica() }, ...notes.greeting()],
+    fromMachine,
   });
   folders.init({
     machines: federation.machines,
@@ -815,11 +820,7 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
     const r = messages.fromPeer(req.headers.get("x-henry-peer") ?? "", ((await readJson(req)) ?? {}) as Record<string, unknown>);
     return r.ok ? json({ outcome: r.value }) : json({ error: r.reason }, 409);
   }
-  // The user's notes: for windows here. A peer only hands over what its own say to sessions here.
-  if (pathname === "/api/notes/context") {
-    if (!fromPeer || req.method !== "POST") return json({ error: "forbidden" }, 403);
-    return notes.fromPeer(req.headers.get("x-henry-peer") ?? "", await readJson(req)) ? json({ ok: true }) : json({ error: "notes by session" }, 400);
-  }
+  // The user's notes: for windows here. A paired machine has its own copy of every page.
   if (pathname === "/api/notes" || pathname === "/api/notes/earlier") return fromPeer ? json({ error: "forbidden" }, 403) : notesApi(req, url);
   // Peers read; they never change this daemon's setup.
   if (fromPeer && req.method !== "GET") return json({ error: "forbidden" }, 403);

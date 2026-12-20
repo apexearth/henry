@@ -123,7 +123,15 @@ let sharing: ReturnType<typeof setTimeout> | undefined;
 /** A burst of changes (a drag renumbers a whole folder) goes over as one. */
 function share(): void {
   clearTimeout(sharing);
-  sharing = setTimeout(() => deps.toPeers({ type: "folders:sync", replica: replica() }), 100);
+  sharing = setTimeout(flush, 100);
+}
+
+/** Send a change still waiting now: a page of notes must not reach a machine before its folder. */
+export function flush(): void {
+  if (!sharing) return;
+  clearTimeout(sharing);
+  sharing = undefined;
+  deps.toPeers({ type: "folders:sync", replica: replica() });
 }
 
 function need(id: string): FolderRow {
@@ -371,4 +379,5 @@ export function resetForTests(): void {
   cache = undefined;
   clock = 0;
   clearTimeout(sharing);
+  sharing = undefined;
 }

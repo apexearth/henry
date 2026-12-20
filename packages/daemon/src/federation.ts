@@ -61,8 +61,8 @@ export interface Deps extends LinkDeps {
   localState(): FedState;
   /** /api/* on behalf of a peer; the handler refuses federation endpoints. */
   handleApi(req: Request, fromPeer: boolean): Promise<Response>;
-  /** What every machine keeps in step (the folder tree), sent as a link comes up, both ways. */
-  greeting(): ServerMessage;
+  /** What every machine keeps in step (folders, notes), sent as a link comes up, both ways. */
+  greeting(): ServerMessage[];
 }
 
 const storePath = join(henryDir, "federation.json");
@@ -380,7 +380,7 @@ class Inbound implements Client {
     failures.delete(this.ip);
     this.send({ t: "ok", name: localName(), sig: signTranscript(store.identity, "server", transcript), proof } as unknown as ServerMessage);
     this.send({ type: "state", ...deps.localState() } as ServerMessage);
-    this.send(deps.greeting());
+    for (const m of deps.greeting()) this.send(m);
     console.log(`[fed] ${this.peer.name} connected from ${this.ip}`);
     notifyPeers();
   }
@@ -458,7 +458,7 @@ function syncLinks(): void {
       onStatus: () => notifyPeers(),
       onConnected: () => {
         touch(rec);
-        link.send(deps.greeting() as FedRequest);
+        for (const m of deps.greeting()) link.send(m as FedRequest);
       },
     });
     links.set(rec.publicKey, link);

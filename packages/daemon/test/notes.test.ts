@@ -21,10 +21,8 @@ const page = (id: string) => notes.pages().find((p) => p.id === id)!;
 const put = (id: string, text: string) => notes.save(id, text, page(id).version);
 const s = (id: string, extra: Partial<Session> = {}) => ({ id, title: id, cwd: `/w/${id}`, status: "running", kind: "claude", ...extra }) as Session;
 
-let posted: { machine: string; body: { notes: Record<string, string> } }[] = [];
+let sent: Extract<ServerMessage, { type: "notes:page" }>[] = [];
 let said: ServerMessage[] = [];
-let up = true;
-let paired = true;
 
 beforeEach(() => {
   rmSync(notes.notesDir, { recursive: true, force: true });
@@ -35,16 +33,11 @@ beforeEach(() => {
   for (const x of ["here", "there", "loose"]) folders.file(x, null);
   folders.file("here", API);
   folders.file("there", API);
-  posted = [];
+  sent = [];
   said = [];
-  up = true;
-  paired = true;
   notes.setDepsForTests({
-    paired: () => paired,
     local: () => [s("here"), s("loose")],
-    peerSessions: () => [s("there", { peer: "pc" })],
-    me: () => "mac",
-    post: (machine, body) => (up ? (posted.push({ machine, body: body as never }), Promise.resolve(Response.json({}))) : undefined),
+    toPeers: (m) => void (m.type === "notes:page" && sent.push(m)),
   });
   notes.setBroadcast((m) => said.push(m));
 });
@@ -176,43 +169,68 @@ describe("what sessions are shown", () => {
     expect(notes.contextFor("here")).toContain("freeze on Friday");
   });
 
-  test("a machine no longer paired has no more say", () => {
-    notes.fromPeer("pc", { notes: { here: "theirs" } });
-    expect(notes.contextFor("here")).toBe("theirs");
-    paired = false;
-    put(API, "mine");
-    const text = notes.contextFor("here")!;
-    expect(text).toContain("mine");
-    expect(text).not.toContain("theirs");
-  });
+});
 
-  test("a session on a paired machine: its machine is sent the page, again when the link returns", () => {
-    notes.push();
-    expect(posted).toEqual([]);
+describe("the same pages on a paired machine", () => {
+  const from = (id: string, text: string, stamp: number) => notes.fromPeer({ id, text, stamp });
+
+  test("a page written here goes to the other machines with a clock, an untouched one does not", () => {
+    expect(notes.greeting()).toEqual([]);
     put(API, "for both machines");
-    expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({ machine: "pc" });
-    expect(posted[0]!.body.notes.there).toContain("for both machines");
-    expect(posted[0]!.body.notes.there).toContain("on mac");
-    notes.push();
-    expect(posted).toHaveLength(1);
-    notes.push(true);
-    expect(posted).toHaveLength(2);
-    up = false;
-    put(API, "written while it was away");
-    up = true;
-    notes.push();
-    expect(posted.at(-1)!.body.notes.there).toContain("while it was away");
-    folders.file("there", null);
-    notes.push();
-    expect(posted.at(-1)!.body.notes).toEqual({});
+    expect(sent).toEqual([expect.objectContaining({ id: API, text: "for both machines" })]);
+    const first = sent[0]!.stamp;
+    writeFileSync(join(notes.notesDir, "the-api-api-0000.md"), "edited in zed");
+    notes.changed();
+    expect(sent[1]).toMatchObject({ id: API, text: "edited in zed" });
+    expect(sent[1]!.stamp).toBeGreaterThan(first);
+    expect(notes.greeting().map((m) => (m as { id: string }).id)).toEqual([API]);
   });
 
-  test("what a paired machine says reaches its session here, and only sessions here", () => {
-    expect(notes.fromPeer("pc", { notes: { here: "theirs", nobody: "x", loose: 5 } })).toBe(true);
-    expect(notes.contextFor("here")).toBe("theirs");
-    expect(notes.contextFor("loose")).toBeUndefined();
-    expect(notes.fromPeer("pc", { notes: [] })).toBe(false);
+  test("the later change wins, and the page it replaced is kept under earlier", () => {
+    put(API, "mine");
+    const mine = sent[0]!.stamp;
+    from(API, "mine", mine);
+    from(API, "theirs, later", mine + 10);
+    expect(page(API).text).toBe("theirs, later");
+    expect(page(API).days.map((d) => notes.earlier(API, d))).toContain("mine");
+    expect(said.at(-1)).toMatchObject({ type: "notes:update", page: API });
+    sent = [];
+    from(API, "theirs, older", mine + 5);
+    expect(page(API).text).toBe("theirs, later");
+    // Ours is the later one: it goes back, so the other machine catches up.
+    expect(sent).toEqual([expect.objectContaining({ id: API, text: "theirs, later" })]);
+  });
+
+  test("the first time two copies meet, both are kept on one page", () => {
+    put(GENERAL, "buy milk");
+    from(GENERAL, "call Sam", 1);
+    expect(page(GENERAL).text).toBe("buy milk\n\ncall Sam");
+    expect(sent.at(-1)).toMatchObject({ id: GENERAL, text: "buy milk\n\ncall Sam" });
+    // From then on they are one page: the later wins.
+    from(GENERAL, "only this", sent.at(-1)!.stamp + 1);
+    expect(page(GENERAL).text).toBe("only this");
+  });
+
+  test("an edit made over what both had replaces it, whatever the clocks say; one behind is sent ours", () => {
+    put(API, "agreed");
+    const v = page(API).version;
+    from(API, "agreed", 1);
+    notes.fromPeer({ id: API, text: "agreed, then edited there", stamp: 2, base: v });
+    expect(page(API).text).toBe("agreed, then edited there");
+    put(API, "edited here after");
+    sent = [];
+    from(API, "agreed, then edited there", 99_999_999_999_999);
+    expect(page(API).text).toBe("edited here after");
+    expect(sent).toEqual([expect.objectContaining({ text: "edited here after" })]);
+  });
+
+  test("an empty page here takes theirs; a page for a folder unknown here, or too big, is left", () => {
+    from(API, "from the pc", 5);
+    expect(page(API).text).toBe("from the pc");
+    expect(sent).toEqual([]);
+    from("not-a-folder-x", "x", 9);
+    from(GENERAL, "x".repeat(300_000), 9);
+    notes.fromPeer({ id: GENERAL, text: 5, stamp: 1 });
     expect(existsSync(join(notes.notesDir, "general.md"))).toBe(false);
   });
 

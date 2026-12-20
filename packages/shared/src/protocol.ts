@@ -54,6 +54,7 @@ export type ClientMessage =
   | { type: "folder:file"; sessionId: string; folderId: string | null; before?: string }
   /** Between paired daemons only, both ways: the whole folder tree as this machine has it. */
   | { type: "folders:sync"; replica: FolderReplica }
+  | { type: "notes:page"; id: string; text: string; stamp: number; base?: string }
   /** End a Claude session's process and start it again on the same conversation, in the same tab
    * and permission mode (sleep.ts restart): new MCP tools, settings and CLAUDE.md are read again. */
   | { type: "session:restart"; sessionId: string }
@@ -139,7 +140,11 @@ export type ServerMessage =
   | { type: "folders:update"; folders: FolderTree }
   | { type: "folders:sync"; replica: FolderReplica }
   /** A page of notes got its first words, lost its last, or its pinned lines changed. */
-  | { type: "notes:update"; notes: NotesIndex }
+  /** `page`: that page's text came from a paired machine, so open windows read it again. */
+  | { type: "notes:update"; notes: NotesIndex; page?: string }
+  /** Between paired daemons only, both ways: one page of notes as this machine has it. `base`: the
+   * text both machines last had in common, which it was written over. */
+  | { type: "notes:page"; id: string; text: string; stamp: number; base?: string }
   | { type: "repo:diff"; sessionId: string; repoPath: string; diff: string; baseline: string }
   /** ui/dist was rebuilt; windows served from the daemon reload themselves. */
   | { type: "ui:build"; build: string }

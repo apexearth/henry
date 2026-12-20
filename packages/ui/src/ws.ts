@@ -336,6 +336,7 @@ function handle(m: ServerMessage): void {
       return;
     case "notes:update":
       setState({ notes: m.notes });
+      if (m.page) window.dispatchEvent(new CustomEvent("henry:notes-changed"));
       return;
     case "usage:update":
       setState({ usage: m.usage });
