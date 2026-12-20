@@ -32,4 +32,9 @@ phone ──http://<tailscale ip>:14714, granted token in a cookie──▶ daem
 
 Session identity: the daemon spawns `claude` with env `HENRY_SESSION=<uuid>`. Hook
 payloads carry Claude's own `session_id`; the first hook event from a PTY binds the
-two. The transcript file is `~/.claude/projects/<slug>/<session_id>.jsonl`.
+two. A Claude started elsewhere (an editor, a script) gets an "external" row on its first hook,
+and the same row whenever it is seen again, unless you closed it. A conversation moved to Claude
+Code's background host with `/bg` goes on as another Claude session while its terminal here only
+shows it; its old transcript ends with a `continued-in` line naming the new one, and when the
+tailer reads it the row takes the new id, so the new session's hooks land on it (and an
+"external" row they made before is removed). The transcript file is `~/.claude/projects/<slug>/<session_id>.jsonl`.

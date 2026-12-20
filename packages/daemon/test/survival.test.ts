@@ -151,7 +151,15 @@ describe("sessiond survival", () => {
     w.close();
   }, 30000);
 
+  const OUTSIDE = "0b0b0b0b-1111-4222-8333-444444444444";
+  const outsideHook = (d: Daemon, event: string) =>
+    fetch(`${d.base}/hook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ henrySession: "", henryHookEvent: event, payload: { hook_event_name: event, session_id: OUTSIDE, cwd: home, prompt: "x" } }) });
+  let outsideId = "";
+
   test("SIGTERM to the daemon leaves the shell and sessiond running", async () => {
+    // A Claude started outside Henry, still going when the daemon stops.
+    await outsideHook(a, "UserPromptSubmit");
+    outsideId = (await state(a)).sessions.find((s) => s.claudeSessionId === OUTSIDE)!.id;
     const code = await a.stop();
     // Windows has no SIGTERM: kill() terminates the daemon outright, with a nonzero code.
     if (!isWindows) expect(code).toBe(0);
@@ -160,8 +168,15 @@ describe("sessiond survival", () => {
     expect(readSessiondInfo(home)?.pid).toBe(sessiondPid);
   }, 30000);
 
-  test("a new daemon reconnects: session running, scrollback intact, input still works", async () => {
+  test("a Claude started outside Henry is not brought back as an ended row; its next hook takes up the same row", async () => {
     b = await startDaemon();
+    expect((await state(b)).sessions.some((s) => s.claudeSessionId === OUTSIDE)).toBe(false);
+    await outsideHook(b, "UserPromptSubmit");
+    const rows = (await state(b)).sessions.filter((s) => s.claudeSessionId === OUTSIDE);
+    expect(rows.map((s) => [s.id, s.status])).toEqual([[outsideId, "running"]]);
+  }, 30000);
+
+  test("a new daemon reconnects: session running, scrollback intact, input still works", async () => {
     expect(readSessiondInfo(home)?.pid).toBe(sessiondPid);
     const st = await state(b);
     const s = st.sessions.find((x) => x.id === sessionId);

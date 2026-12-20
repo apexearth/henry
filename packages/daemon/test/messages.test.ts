@@ -137,6 +137,29 @@ describe("henry_message", () => {
     expect(mail.onHook(builder, "UserPromptSubmit", { prompt: typed[0]!.text }).context).toContain("given it already");
   });
 
+  test("a session whose hooks never answer is not sent empty lines forever: after two, its mail goes back", async () => {
+    fake();
+    const t0 = Date.now();
+    const toIt = () => typed.filter((x) => x.to === builder.id).length;
+    await messages.send({ to: "b1110000", text: "are you there?" }, ctx);
+    expect(toIt()).toBe(1);
+    mail.sweep(t0 + 61_000);
+    expect(toIt()).toBe(2);
+    mail.sweep(t0 + 122_000);
+    expect(toIt()).toBe(2);
+    expect(db.mailOf(builder.id, 10).filter((m) => m.to === builder.id).map((m) => m.state)).toEqual(["failed"]);
+    // The sender is told, and Henry types it a line to say so.
+    expect(db.mailOf(me.id, 10).find((m) => m.to === me.id)?.text).toContain("hooks are not reaching Henry");
+    expect(typed.at(-1)!.to).toBe(me.id);
+    // Known not to hear: the next one goes back at once, and nothing is typed.
+    expect(await messages.send({ to: "b1110000", text: "again?" }, ctx)).toContain("cannot be given it");
+    expect(toIt()).toBe(2);
+    // Once a hook of it is heard again, it is reached as before.
+    mail.onHook(builder, "Stop", {}, t0 + 130_000);
+    await messages.send({ to: "b1110000", text: "now?" }, ctx);
+    expect(toIt()).toBe(3);
+  });
+
   test("a prompt of the user's carries what waits, and the line that was going to be typed is taken back", async () => {
     fake();
     await messages.send({ to: builder.id, text: "use the new table" }, ctx);

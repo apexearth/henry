@@ -258,6 +258,11 @@ function resolveSession(henrySession: string | undefined, claudeId: string | und
   const row = db.getSessionByClaudeId(claudeId);
   const rowLive = row && sessions.get(row.id);
   if (rowLive && rowLive.status === "running") return rowLive;
+  // Started outside Henry and seen before: its own row again, not one more after each restart.
+  if (row?.command === "external" && !db.isDismissed(row.id)) {
+    sessions.registerExternal({ ...row, status: "running", endedAt: undefined, exitCode: undefined }, true);
+    return sessions.get(row.id);
+  }
 
   const dir = cwd || homedir();
   const external: Session = {

@@ -155,6 +155,7 @@ const PLACED: Record<mail.Placed, string> = {
   waking: "is idle, so Henry is handing it over now",
   working: "is mid-turn and gets it at its next step",
   held: `has been given ${mail.MESSAGES_PER_HOUR} messages this hour, so this one waits for the user to prompt it`,
+  deaf: `cannot be given it: ${mail.DEAF}`,
 };
 
 export async function send(args: Record<string, unknown>, ctx: CallContext): Promise<string> {

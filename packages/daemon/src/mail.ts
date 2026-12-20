@@ -78,6 +78,14 @@ let startedAt = Date.now();
 /** Sessions here with mail waiting, so a tool call's hook costs no query when there is none. */
 let owed: Set<string> | undefined;
 const nudgedAt = new Map<string, number>();
+/** When a hook of each session last reached Henry. */
+const heard = new Map<string, number>();
+/** Lines typed for a session that no hook followed: its hooks do not reach Henry (a Claude
+ * started against an old port or hook script). Mail cannot get to it, so it goes back. */
+const unheard = new Map<string, number>();
+const DEAF_AFTER = 2;
+export const DEAF =
+  "nothing of it reached Henry after the last two lines Henry typed there to hand it over, so its Claude Code hooks are not reaching Henry or it is stuck on a question; restarting its Claude from Henry (right-click its row, Restart Claude) fixes the first";
 /** Sessions told once that their mail is held by the cap. */
 const heldTold = new Set<string>();
 /** Sessions whose last Stop Henry answered with mail: the Stop that follows ends the real turn. */
@@ -93,6 +101,8 @@ export function setDepsForTests(d: Partial<Deps> | null, t: Partial<typeof timin
   Object.assign(timing, t);
   owed = undefined;
   nudgedAt.clear();
+  heard.clear();
+  unheard.clear();
   heldTold.clear();
   sentBack.clear();
   handing.clear();
@@ -126,7 +136,7 @@ export interface Party {
 }
 /** Where a message stands the moment it is stored: the recipient is being woken with it, is
  * mid-turn and gets it at its next step, or has had its hour's worth. */
-export type Placed = "waking" | "working" | "held";
+export type Placed = "waking" | "working" | "held" | "deaf";
 
 function store(from: Party, to: Party, text: string, now: number, notice = false): Mail {
   const mail: Mail = { id: crypto.randomUUID(), ts: now, from: from.id, fromTitle: from.title, fromMachine: from.machine, to: to.id, toTitle: to.title, toMachine: to.machine, text, state: "waiting", notice: notice || undefined };
@@ -218,7 +228,19 @@ function reach(s: Session, now = Date.now()): Placed {
     }
     return "waking";
   }
-  if (now - (nudgedAt.get(s.id) ?? 0) < timing.renudgeMs) return "waking";
+  const last = nudgedAt.get(s.id);
+  const due = now - (last ?? 0) >= timing.renudgeMs;
+  // The last line was submitted (it is no longer in the input) and no hook came of it.
+  if (due && last !== undefined && (heard.get(s.id) ?? 0) < last) {
+    unheard.set(s.id, (unheard.get(s.id) ?? 0) + 1);
+    nudgedAt.delete(s.id);
+  }
+  if ((unheard.get(s.id) ?? 0) >= DEAF_AFTER) {
+    owing().delete(s.id);
+    for (const m of db.waitingMail(s.id)) bounce(m, DEAF, now);
+    return "deaf";
+  }
+  if (!due) return "waking";
   const waiting = db.waitingMail(s.id);
   if (!waiting.length) return "waking";
   nudgedAt.set(s.id, now);
@@ -258,6 +280,8 @@ export interface HookAnswer {
 
 /** What a hook from this session carries back. Marks what it carries as delivered. */
 export function onHook(s: Session, hookEvent: string, payload: { prompt?: unknown; agent_id?: unknown }, now = Date.now()): HookAnswer {
+  heard.set(s.id, now);
+  unheard.delete(s.id);
   const resumed = hookEvent === "Stop" && sentBack.delete(s.id);
   if (hookEvent !== "UserPromptSubmit" && hookEvent !== "PostToolUse" && hookEvent !== "Stop") return {};
   const nudged = hookEvent === "UserPromptSubmit" && typeof payload.prompt === "string" && payload.prompt.trimStart().startsWith(NUDGE);

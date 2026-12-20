@@ -311,6 +311,12 @@ describe("hook ingest", () => {
     await post("/hook", { henrySession: "", henryHookEvent: "SessionEnd", payload: { ...payload, hook_event_name: "SessionEnd", reason: "exit" } });
     const ended = await next("session:update", (m) => m.session.id === upd.session.id && m.session.status === "exited");
     expect(ended.session.status).toBe("exited");
+
+    // Seen again (resumed, or still going across a restart): the same row runs again, not a new one.
+    await post("/hook", { henrySession: "", henryHookEvent: "UserPromptSubmit", payload: { ...payload, hook_event_name: "UserPromptSubmit", tool_name: undefined, tool_input: undefined, prompt: "again" } });
+    const back = await next("session:update", (m) => m.session.id === upd.session.id && m.session.status === "running");
+    expect(back.session.endedAt).toBeUndefined();
+    expect((await state()).sessions.filter((s) => s.claudeSessionId === otherId).map((s) => s.id)).toEqual([upd.session.id]);
   });
 
   test("garbage bodies never fail the request", async () => {
@@ -430,6 +436,21 @@ describe("hook ingest", () => {
     // /rename writes a custom-title line; the session takes that name.
     appendFileSync(transcriptPath, JSON.stringify({ type: "custom-title", customTitle: "Renamed via transcript", sessionId: CLAUDE_ID }) + "\n");
     await next("session:update", (m) => m.session.id === sessionId && m.session.title === "Renamed via transcript", 8000);
+  });
+
+  test("a conversation moved to the background (/bg) stays on its row: the new Claude's hooks land there, not on an outside row", async () => {
+    const moved = "9b9b9b9b-2222-4333-8444-555555555555";
+    // Its hooks came before Henry read the move: an outside row of its own.
+    await post("/hook", { henrySession: "", henryHookEvent: "UserPromptSubmit", payload: { hook_event_name: "UserPromptSubmit", session_id: moved, cwd, prompt: "x" } });
+    const outside = (await next("session:update", (m) => m.session.claudeSessionId === moved)).session;
+    expect(outside.command).toBe("external");
+    appendFileSync(transcriptPath, JSON.stringify({ type: "continued-in", timestamp: new Date().toISOString(), sessionId: CLAUDE_ID, continuedInSessionId: moved }) + "\n");
+    await next("session:update", (m) => m.session.id === sessionId && m.session.claudeSessionId === moved, 8000);
+    await waitFor("the outside row is gone", async () => ((await state()).sessions.some((s) => s.id === outside.id) ? undefined : true));
+    await post("/hook", { henrySession: "", henryHookEvent: "PreToolUse", payload: { hook_event_name: "PreToolUse", session_id: moved, cwd, tool_name: "Read", tool_input: { file_path: join(cwd, "x") } } });
+    const ev = await next("event", (m) => m.event.summary === "Read: x");
+    expect(ev.event.sessionId).toBe(sessionId);
+    expect((await state()).sessions.filter((s) => s.claudeSessionId === moved).map((s) => s.id)).toEqual([sessionId]);
   });
 });
 

@@ -7,7 +7,7 @@
 // message.id, identical usage), so usage is counted once per message id.
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { HenryEvent, Session, SessionUsage, Usage } from "@henry/shared";
 import * as activity from "./activity";
 import * as db from "./db";
@@ -383,6 +383,9 @@ interface TranscriptLine {
   agentId?: string;
   /** `/rename` writes {type:"custom-title", customTitle}. */
   customTitle?: string;
+  /** `/bg` ends a transcript with {type:"continued-in", continuedInSessionId}: the conversation
+   * goes on as that Claude session, run by Claude Code itself, while this terminal shows it. */
+  continuedInSessionId?: string;
   /** {type:"system"} lines carry a subtype; "compact_boundary" is the one that matters here. */
   subtype?: string;
   compactMetadata?: { postTokens?: number };
@@ -413,6 +416,31 @@ export function onAssistantText(cb: typeof said): void {
   said = cb;
 }
 
+/**
+ * The conversation moved to Claude Code's background host (`/bg`) as another Claude session. Its
+ * hooks carry that id and no HENRY_SESSION, so without this they would make an "external" row of
+ * their own while this one went quiet, and mail for it never arrived. This row is still where it is
+ * shown and typed into: it takes the new id, the external row goes, and the new transcript is read.
+ */
+function continued(tail: Tail, claudeId: string): void {
+  if (!/^[\w-]{8,64}$/.test(claudeId)) return;
+  const s = sessions.get(tail.sessionId);
+  if (!s || s.claudeSessionId === claudeId) return;
+  sessions.bindClaudeSession(s.id, claudeId);
+  for (const x of sessions.list()) {
+    if (x.id === s.id || x.peer || x.command !== "external" || x.claudeSessionId !== claudeId) continue;
+    sessions.kill(x.id); // ends it
+    sessions.kill(x.id); // and takes its row away
+  }
+  console.log(`[transcript] ${s.id.slice(0, 8)} continued as ${claudeId.slice(0, 8)} (/bg)`);
+  // Not from inside this read of the old file.
+  const next = join(dirname(tail.path), `${claudeId}.jsonl`);
+  setTimeout(() => {
+    const now = sessions.get(s.id);
+    if (now?.claudeSessionId === claudeId) startTailing(now, next);
+  }, 0);
+}
+
 /** Returns true when usage totals changed. */
 function handleLine(tail: Tail, raw: string): boolean {
   let line: TranscriptLine;
@@ -424,6 +452,7 @@ function handleLine(tail: Tail, raw: string): boolean {
   if (!line || typeof line !== "object") return false;
   noteSidechain(tail, line);
   if (line.type === "custom-title" && typeof line.customTitle === "string") sessions.setTitle(tail.sessionId, line.customTitle);
+  if (line.type === "continued-in" && typeof line.continuedInSessionId === "string") continued(tail, line.continuedInSessionId);
   if (line.type === "user") noteToolResults(tail, line);
   if (line.type === "queue-operation" && line.operation === "enqueue" && typeof line.content === "string") noteTaskEnded(tail, line);
   // A compaction rewrites the window without making an API call, so the reading below would

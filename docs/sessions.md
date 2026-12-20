@@ -109,7 +109,9 @@ Where a session lives, how a window sees it, and what Henry spawns it with.
   first (`henry sessiond restart --now` hangs up) stay ended. Sessions start 1.5 s apart. `scripts/shortcut.ps1 -Startup` adds
   the login shortcut that makes a reboot a non-event on Windows. Everything else from before
   the last sessiond that ended in the last 24h, however long ago it began, is in the rail as
-  exited (the 20 newest, and any you keep in a folder whatever its age), with its repos and flags and no output. Every session carries `host` (config
+  exited (the 20 newest, and any you keep in a folder whatever its age), with its repos and flags and no output. A Claude started outside Henry is not
+  among them: nothing of it was kept and Henry cannot start it, so a restart would only add a dead
+  row; if it is still going, its next hook takes up its old row again. Every session carries `host` (config
   `host`, default short hostname), groundwork for daemons on several machines.
 - **A quiet session sleeps** (`daemon/src/sleep.ts`; `sleepAfterMinutes`, default 60, 0 never).
   A Claude process holds its memory whether anything happens in it or not. Once a Claude

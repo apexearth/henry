@@ -321,8 +321,11 @@ class SessionManager extends EventEmitter<SessionEvents> {
     // By when it ended, not when it began: a session that ran for a week and died an hour ago
     // is the one most wanted back.
     const endedAt = (s: Session) => s.endedAt ?? s.createdAt;
+    // A Claude started outside Henry (an editor, a script that runs many) is no row to bring back:
+    // Henry kept nothing of it and cannot start it again, and a restart is what ended it here. If it
+    // is still going, its next hook brings back the same row.
     const recent = db.listSessions()
-      .filter((s) => !this.live.has(s.id) && !known.has(s.id) && endedAt(s) >= cutoff)
+      .filter((s) => s.command !== "external" && !this.live.has(s.id) && !known.has(s.id) && endedAt(s) >= cutoff)
       .sort((a, b) => endedAt(b) - endedAt(a))
       .slice(0, 20);
     // One you put in a folder keeps its place there however long ago it ended.
@@ -697,13 +700,16 @@ class SessionManager extends EventEmitter<SessionEvents> {
     else this.titleTail.delete(id);
   }
 
-  /** Register a session Henry did not spawn (hooks.ts, for a claude started elsewhere). No PTY behind it. */
-  registerExternal(session: Session): void {
-    if (this.live.has(session.id)) return;
-    const note = `[henry] external session: started outside Henry, output not captured (cwd ${session.cwd})\r\n`;
-    this.hold(session.id, { session, local: note, external: true });
-    db.insertSession(session);
-    this.emit("update", session);
+  /** Register a session Henry did not spawn (hooks.ts, for a claude started elsewhere). No PTY behind
+   * it. `again`: its row exists, from before it ended or before a restart, and is running again. */
+  registerExternal(session: Session, again = false): void {
+    const l = this.live.get(session.id);
+    if (l && !again) return;
+    if (l) l.session = { ...l.session, status: "running", endedAt: undefined, exitCode: undefined };
+    else this.hold(session.id, { session, local: `[henry] external session: started outside Henry, output not captured (cwd ${session.cwd})\r\n`, external: true });
+    if (again) db.updateSession(session.id, { status: "running", endedAt: undefined, exitCode: undefined });
+    else db.insertSession(session);
+    this.emit("update", this.live.get(session.id)!.session);
   }
 
   /** Bind Claude's own session_id to a PTY session (hooks.ts). Also marks Claude as active in it. */

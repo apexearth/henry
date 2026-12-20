@@ -80,7 +80,10 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   Any prompt the session is sent carries what waits. Only an idle session needs something typed,
   since something has to start a turn: one line, `[mail from "<title>" [<id>]]`, in the same
   queue as a coordinator's prompts, and the prompt hook that line fires carries the mail. If the
-  Enter did not take, it is pressed again rather than the line typed twice. A recipient that is
+  Enter did not take, it is pressed again rather than the line typed twice. When two such lines
+  went in and no hook of the session followed either (a Claude whose hooks no longer reach Henry,
+  or one stuck on a question), no more are typed: its mail goes back, and so does what is sent to
+  it until a hook of it is heard again. A recipient that is
   asleep is woken for it (sessions.md): queuing the line asks for it back, the sender is told
   it is being woken, and while it is still asleep with mail waiting it is asked back again
   every minute, so a wake lost to a daemon restart or a failed start is not the end of it.
@@ -88,7 +91,7 @@ only when the user said so ([topics.md](topics.md)), and it neither sends nor ta
   session's input gets one unsent line saying so, so two sessions cannot drive each other all
   night.
 - **Mail that cannot be delivered goes back to its sender as a notice from Henry**: the recipient
-  ended, or a day went by. To a paired machine a message is a `POST /api/message` over the link;
+  ended, does not hear, or a day went by. To a paired machine a message is a `POST /api/message` over the link;
   until that machine has taken it, it waits here and is offered again, so a machine that is off
   costs a delay. That machine delivers only to its own sessions and names the sender's machine
   from the link the request came in on, not from the request.
