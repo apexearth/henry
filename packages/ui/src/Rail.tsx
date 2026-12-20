@@ -11,7 +11,7 @@ import { hueText, nameHue } from "./theme";
 import { popOutSession, showSession } from "./dock";
 import { isPoppedOut, usePoppedOut } from "./popout";
 import { markUnread } from "./seen";
-import { activeRowIndex, answerAttention, answerSuggestion, busy, canFork, canResume, closedCount, createFolder, duplicateSession, fileSession, forkSession, hiddenCount, hideSessions, inactiveCount, isUnseen, joinTopic, killSession, markSeen, railGroups, railRows, remindSession, restartSession, resumeSession, setActive, setGroupBy, showAllSessions, terminalHere, toggleHideInactive, toggleMachine, toggleShowClosed, updateFolder, useStore, type GroupBy } from "./ws";
+import { activeRowIndex, answerAttention, answerSuggestion, busy, canFork, canResume, closedCount, createFolder, duplicateSession, fileSession, forkSession, hiddenCount, inactiveCount, isUnseen, joinTopic, killSession, markSeen, railGroups, railRows, remindSession, restartSession, resumeSession, setActive, setGroupBy, showAllSessions, terminalHere, toggleHideInactive, toggleMachine, toggleShowClosed, updateFolder, useStore, type GroupBy } from "./ws";
 
 const base = baseName;
 
@@ -193,7 +193,10 @@ function RowMenu({ x, y, session, now, onClose, onNewTopic, onNewFolder }: { x: 
       {isUnseen(s)
         ? <button onClick={act(() => markSeen(s.id, true))}>mark as read</button>
         : <button onClick={act(() => markUnread(s.id))}>mark as unread</button>}
-      <button onClick={act(() => popOutSession(s.id))}>{isPoppedOut(s.id) ? "bring its window forward" : "open in its own window"}</button>
+      {/* A phone has no second window. */}
+      {!document.documentElement.classList.contains("m-lock") && (
+        <button onClick={act(() => popOutSession(s.id))}>{isPoppedOut(s.id) ? "bring its window forward" : "open in its own window"}</button>
+      )}
       <MenuSection label="remind me" value={s.remindAt !== undefined ? clock(s.remindAt, now) : undefined}>
         {REMIND.map(([label, at]) => (
           <button key={label} onClick={act(() => remindSession(s.id, at(Date.now())))} title="it leaves the unread pile now and comes back, with a notification, then">
@@ -226,6 +229,8 @@ function RowMenu({ x, y, session, now, onClose, onNewTopic, onNewFolder }: { x: 
           </button>
         </>
       )}
+      <div className="menu-sep" />
+      <button className="danger" onClick={act(() => killSession(s.id))} title={folder ? "it stays in its folder, to resume later" : undefined}>end session</button>
     </ContextMenu>
   );
 }
@@ -393,8 +398,6 @@ function Rail({ onNew, onFolderPick }: { onNew: () => void; onFolderPick: (folde
                       title={`${g.title}\nclick: the brief, the notes and the coordinator`}>{g.label}</button>
                   : <span className="name" style={g.hue !== undefined ? { color: hueText(g.hue) } : undefined}>{g.label}</span>}
                 <span className="n">{g.sessions.length}</span>
-                <button className="hide" title={"hide " + (g.sessions.length === 1 ? "this session" : "these " + g.sessions.length + " sessions") + " — they leave the rail everywhere, not just here"}
-                  onClick={() => hideSessions(g.sessions.map((x) => x.id))}>⊘</button>
               </div>
             )}
             {!g.hidden && g.sessions.map((s: Session) => {
@@ -474,8 +477,6 @@ function Rail({ onNew, onFolderPick }: { onNew: () => void; onFolderPick: (folde
                       title={out.includes(s.id) ? "in its own window: bring that window forward" : "open in its own window; closing that window brings it back here"}
                       onClick={(e) => { e.stopPropagation(); popOutSession(s.id); }}>⧉</button>
                   )}
-                  <button className="close hide" title="hide this session from the rail; it keeps running"
-                    onClick={(e) => { e.stopPropagation(); hideSessions([s.id]); }}>⊘</button>
                   <button className="close" title={on ? (g.folderId ? "end session; it stays in its folder, to resume later" : "kill session") : g.folderId ? "take it out of its folder and off the rail" : "close"}
                     onClick={(e) => { e.stopPropagation(); killSession(s.id); }}>×</button>
                 </div>

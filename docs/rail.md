@@ -49,9 +49,8 @@ One line per session on the left: titles, order, grouping, hiding.
   terminal), and nothing unseen or asking. Hidden, those sessions keep running and leave the list
   and the ⌘1..9 order; a turn, a message, an ask or a due reminder brings one back. The session
   in view, and the one talk mode is on with, always stay listed.
-- **Hiding one by hand is always reversible.** Hovering a row or a group header (not a folder's, which folds) shows a ⊘:
-  clicking it takes those sessions out of the list and out of the ⌘1..9 order, killing nothing.
-  Hiding is per session, not per row, so a session hidden from one repo group leaves the others
-  too. A line above the list counts what is hidden and brings it all back ("show all"), so a
-  session can never be lost behind it. Persisted per browser, pruned to sessions the daemon
+- **Sessions hidden by hand before folders** stay out of the list and the ⌘1..9 order until a
+  line above the list brings them all back ("show all"); there is no way to hide one any more,
+  since folders keep the list in order. Persisted per browser, pruned to sessions the daemon
   still knows.
+- **A running session's menu ends it** ("end session"), as × on the row does.

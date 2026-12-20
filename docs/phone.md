@@ -45,7 +45,8 @@ through that machine's peers, so one phone reaches every Henry the desk reaches.
   so the rail's footer (grouping, "+ topic", closed sessions) is never behind Safari's toolbar;
   the drawer's list keeps every drag it starts (`overscroll-behavior: contain`), since one handed
   on to the locked page stopped the list half a row in. Its rows, headers and footer are
-  thumb-sized, and ⧉ is gone there: a phone has no second window. `?mobile=1` / `?desktop=1` force either shape, which is how the phone layout gets looked
+  thumb-sized. A row is its name and ⋯: resuming, ending and the rest are in that menu, which
+  leaves out "open in its own window", since a phone has no second window. `?mobile=1` / `?desktop=1` force either shape, which is how the phone layout gets looked
   at from a desk.
 - **The terminal is zoomed, not reflowed.** Claude Code draws for 80 columns and wraps into a mess
   below that, so the phone's answer is a smaller cell: − / + in the header set the xterm font size

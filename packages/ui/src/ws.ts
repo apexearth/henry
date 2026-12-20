@@ -645,10 +645,6 @@ export function closedCount(s: UiState = state): number {
 
 /** Take one session, or a whole group's worth, out of the rail. Nothing is killed or
  * disconnected: the rows leave the list, and the line above it brings them all back. */
-export function hideSessions(ids: string[]): void {
-  if (ids.some((id) => !state.hiddenSessions.includes(id))) writeHidden([...new Set([...state.hiddenSessions, ...ids])]);
-}
-
 export function showAllSessions(): void {
   if (state.hiddenSessions.length) writeHidden([]);
 }
