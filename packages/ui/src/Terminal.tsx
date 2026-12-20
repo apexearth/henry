@@ -7,7 +7,7 @@ import { isClaudeSession } from "@henry/shared";
 import { getState, send, subscribePty, useStore } from "./ws";
 import { peekAnywhere } from "./FilePicker";
 import { useRefCard, type RefAt } from "./RefCard";
-import { arrowMod, isMac, mod, openIfFolder } from "./platform";
+import { arrowMod, copyLate, isMac, mod, openIfFolder } from "./platform";
 import { cellBgAlpha, cssVar, isLight, minContrast, onTheme, themeBgRgb, xtermTheme } from "./theme";
 
 interface Props {
@@ -244,6 +244,8 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
       allowProposedApi: true,
       // Always on, so toggling the context wall is a theme change and not a terminal rebuild.
       allowTransparency: true,
+      // ⌥-drag selects in the terminal itself while an app tracks the mouse (Shift-drag off macOS).
+      macOptionClickForcesSelection: true,
       theme: xtermTheme(),
       minimumContrastRatio: minContrast(),
       ...(winRef.current ? { windowsPty: { backend: "conpty" as const, buildNumber: winRef.current } } : {}),
@@ -320,7 +322,7 @@ export function TerminalView({ sessionId, visible, focused, fontSize }: Props) {
       if (replaying.current || !b64 || b64 === "?") return true;
       try {
         const text = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-        if (navigator.clipboard) navigator.clipboard.writeText(text).catch((e) => console.warn("[henry] OSC 52 copy:", e));
+        void copyLate(text);
       } catch {}
       return true;
     });

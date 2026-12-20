@@ -32,6 +32,20 @@ export async function openIfFolder(candidates: string[], cwd: string | undefined
   return false;
 }
 
+/** Puts text that arrived outside a click or key press on this machine's clipboard. WebKit (the
+ *  macOS window) refuses such a write from a page, so there the daemon makes it. Only the window
+ *  being used copies: another one showing the same session must not change its clipboard. */
+export async function copyLate(text: string): Promise<void> {
+  if (!document.hasFocus()) return;
+  try {
+    return await navigator.clipboard.writeText(text);
+  } catch (e) {
+    if (!onLoopback) return console.warn("[henry] copy refused:", e);
+  }
+  const r = await fetch("/api/clipboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => null);
+  if (!r?.ok) console.warn("[henry] copy failed:", r?.status ?? "daemon unreachable");
+}
+
 /** Shortcut labels for tooltips. */
 export const MOD = isMac ? "⌘" : "Ctrl+";
 export const ARROW_MOD = isMac ? "⌘" : "Alt+";

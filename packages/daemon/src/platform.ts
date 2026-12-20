@@ -102,6 +102,21 @@ export function revealSpec(path: string, isFile = false): { command: string; arg
 }
 
 /**
+ * How to put UTF-8 text, fed on stdin, on this machine's clipboard. pbcopy reads stdin in the
+ * locale's encoding, and a daemon started outside a shell has none. PowerShell likewise reads
+ * stdin in the console code page unless the stream is decoded by hand.
+ */
+export function clipboardSpec(): { command: string; args: string[]; env?: Record<string, string> } {
+  if (isWindows) {
+    const script = "$ErrorActionPreference='Stop'; $r = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding $false)); Set-Clipboard -Value $r.ReadToEnd()";
+    const ps = Bun.which("pwsh") ?? Bun.which("powershell") ?? "powershell";
+    return { command: ps, args: ["-NoProfile", "-NonInteractive", "-Command", script] };
+  }
+  if (process.platform === "darwin") return { command: "/usr/bin/pbcopy", args: [], env: { LC_ALL: "en_US.UTF-8" } };
+  return process.env.WAYLAND_DISPLAY ? { command: "wl-copy", args: [] } : { command: "xclip", args: ["-selection", "clipboard"] };
+}
+
+/**
  * How to move `path` (a file or a folder) to the OS trash, so a delete from the files tree can
  * be undone from there. Windows: the VisualBasic FileSystem API is the one that reaches the
  * Recycle Bin without a shell window. macOS 15 ships `trash`; before it, Finder does it over

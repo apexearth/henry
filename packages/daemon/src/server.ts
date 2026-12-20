@@ -29,7 +29,7 @@ import * as messages from "./messages";
 import * as notify from "./notify";
 import * as announce from "./announce";
 import * as phone from "./phone";
-import { revealSpec } from "./platform";
+import { clipboardSpec, revealSpec } from "./platform";
 import * as seen from "./seen";
 import { refusal } from "./origin";
 import { localHost, sessions } from "./sessions";
@@ -706,6 +706,20 @@ export async function handleApi(req: Request, url: URL, origin: ApiOrigin): Prom
     const { command, args, verbatim } = revealSpec(path, st.isFile());
     Bun.spawn([command, ...args], { stdio: ["ignore", "ignore", "ignore"], windowsVerbatimArguments: verbatim });
     return json({ ok: true });
+  }
+  // Text for this machine's clipboard, from a window whose webview refuses to write it itself.
+  // The same limits as a reveal: a window at this machine only, JSON only.
+  if (pathname === "/api/clipboard") {
+    if (origin !== "local" || req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "forbidden" }, 403);
+    const body = (await readJson(req)) as { text?: unknown };
+    if (typeof body?.text !== "string" || !body.text) return json({ error: "no text" }, 400);
+    const { command, args, env } = clipboardSpec();
+    try {
+      const p = Bun.spawn([command, ...args], { stdin: new Blob([body.text]), stdout: "ignore", stderr: "ignore", windowsHide: true, env: { ...process.env, ...env } });
+      return (await p.exited) === 0 ? json({ ok: true }) : json({ error: "clipboard refused" }, 500);
+    } catch {
+      return json({ error: "no clipboard tool" }, 500);
+    }
   }
   if (pathname.startsWith("/api/federation/")) return fromPeer ? json({ error: "forbidden" }, 403) : federationApi(req, url);
   // Phone access is machine business like pairing: never proxied, never served to a peer.

@@ -72,8 +72,12 @@ until it is back. Two machines that both listen dial each other, so each window 
   session you are looking at.
 - **A copy lands on the machine you are sitting at.** Claude Code copies its selection to
   the clipboard of the machine it runs on and also by OSC 52; the window's terminal takes
-  the OSC 52 write into the browser's clipboard, so a peer session's copy pastes here. Clipboard
-  reads by OSC 52 are never answered, and replayed scrollback does not copy again.
+  the OSC 52 write into this machine's clipboard, so a peer session's copy pastes here. The
+  write comes after the click that caused it, which WebKit (the macOS window) refuses, so there
+  the page hands the text to its own daemon (`POST /api/clipboard`, only from a window on this
+  machine). Only the focused window copies. Clipboard reads by OSC 52 are never answered, and
+  replayed scrollback does not copy again. ⌥-drag (Shift-drag off macOS) selects in the
+  terminal itself, whatever the app does with the mouse, and ⌘C / Ctrl+C copies that.
 - **A link opens on the machine you are sitting at.** Claude Code opens a clicked URL with
   the browser of the machine it runs on, so the window's terminal takes the click while the
   app tracks the mouse and opens the URL itself (a new window, which the native shell hands

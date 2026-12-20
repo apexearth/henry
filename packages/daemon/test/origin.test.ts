@@ -123,6 +123,15 @@ describe("the loopback listener", () => {
     expect((await plainPost("/hook", { hook_event_name: "Noop" })).status).toBe(200);
   });
 
+  // Refusals only: an accepted write would replace the clipboard of whoever runs the tests.
+  test("the clipboard takes JSON from this machine's window only", async () => {
+    const post = (body: unknown, origin: string) =>
+      fetch(`${base}/api/clipboard`, { method: "POST", headers: { "content-type": "application/json", Origin: origin }, body: JSON.stringify(body) });
+    expect((await post({ text: "x" }, EVIL)).status).toBe(403);
+    expect((await plainPost("/api/clipboard", { text: "x" })).status).toBe(403);
+    expect((await post({ text: "" }, SELF)).status).toBe(400);
+  });
+
   test("a DNS-rebound Host is refused", async () => {
     const r = await fetch(`${base}/api/state`, { headers: { Host: `rebind.evil.example:${PORT}` } });
     expect(r.status).toBe(403);
