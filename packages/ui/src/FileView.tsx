@@ -11,7 +11,7 @@ import { noteRecent } from "./files";
 import { highlightLines, languageFor } from "./highlight";
 import { Markdown } from "./Markdown";
 import { loadPdfJs, PDF_FRAME, PDF_ZOOM_MAX, PDF_ZOOM_MIN } from "./pdf";
-import { baseName, MOD, mod } from "./platform";
+import { baseName, FILE_MANAGER, MOD, mod, onLoopback, revealFolder } from "./platform";
 import { getState, useStore } from "./ws";
 
 // CodeMirror is a third of the bundle and most peeks are never edited.
@@ -651,6 +651,10 @@ export function FileView({ path, line, active, local = false, machine, popped = 
               <button className="peek-back" onClick={() => void leave(stopEdit)} title="back to reading (Esc); edits save as you type">done</button>
             )}
           </span>
+        )}
+        {/* Only for a file on this machine, from a window at it: the daemon opens the file manager here. */}
+        {peek && onLoopback && !peerOf(at) && (
+          <button className="peek-back" onClick={() => revealFolder(peek.path)} title={`show this file in ${FILE_MANAGER}`}>{FILE_MANAGER === "file manager" ? "show" : FILE_MANAGER}</button>
         )}
         {!local && !popped && <button className="peek-back" onClick={() => popoutPeek(path)} title="open in its own window">⧉</button>}
         {!local && <button className="peek-close" onClick={tryClose} title="close (Esc)">×</button>}

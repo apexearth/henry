@@ -13,7 +13,8 @@ session's repos, then every other repo on that machine. One opens; several open 
 them, keeping the line; none opens ⌘K on the file's name. A clicked path that is a folder
 on this machine (the same wrapped pieces, `~/…` or relative to the cwd) opens in Finder or
 Explorer instead; a peer's session or a phone goes straight to the file search. The peek has its own slim header (path, repo,
-+added −deleted vs baseline, size, ×). A `path:line` reference
++added −deleted vs baseline, size, ×); for a file on this machine, viewed from a window at it, a
+Finder/Explorer button there shows the file selected in its folder. A `path:line` reference
 scrolls to and tints that line. One peek at a time: opening another replaces the one in the
 stage, so a run of clicked images never leaves a row of ×s behind. A peek open in the editor
 is the exception and stays beside the new one until you close it. ⌘←/→ walk between the
