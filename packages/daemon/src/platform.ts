@@ -43,7 +43,7 @@ export function programName(command: string): string {
 
 /** The user's login shell (POSIX) or PowerShell (Windows; cmd.exe when even that is missing). */
 export function defaultShell(): { command: string; args: string[] } {
-  if (!isWindows) return { command: process.env.SHELL || "/bin/zsh", args: ["-l"] };
+  if (!isWindows) return { command: process.env.SHELL || (existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh"), args: ["-l"] };
   const ps = Bun.which("pwsh") ?? Bun.which("powershell");
   return ps ? { command: ps, args: ["-NoLogo"] } : { command: process.env.COMSPEC || "cmd.exe", args: [] };
 }

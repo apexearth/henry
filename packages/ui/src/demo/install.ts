@@ -1,15 +1,18 @@
 // `?demo`: the page with no daemon behind it. WebSocket and fetch are replaced before anything
 // connects, and answer from ./world.ts and ./screens.ts, so every component renders exactly as
 // it does live, on data that is the same every time. For screenshots, and for poking at the UI
-// on a machine with no sessions. Nothing here runs unless the query string asks for it.
+// on a machine with no sessions. Nothing here runs unless the query string asks for it, or the
+// build does: the website's copy (scripts/site.ts) has no daemon to fall back on.
 //
 // Installs itself at import time and is main.tsx's first import: ws.ts reads localStorage while
 // it is being evaluated, so the storage shadow below has to be in place before that module loads.
 import type { ClientMessage, ServerMessage } from "@henry/shared";
+import { applyFolder } from "./folders";
 import { screen } from "./screens";
 import * as world from "./world";
 
 export function demoEnabled(): boolean {
+  if (import.meta.env.VITE_DEMO) return true;
   const v = new URLSearchParams(location.search).get("demo");
   return v !== null && v !== "0";
 }
@@ -31,7 +34,7 @@ function memoryStorage(): Storage {
 type Handler = ((e: { data: string }) => void) | null;
 
 /** Enough of a WebSocket for ws.ts: opens on the next tick, answers attach and resize with a
- * screen, and swallows the rest. Typing goes nowhere; the sessions are pictures. */
+ * screen, and swallows the rest. Folders are kept (./folders.ts); typing goes nowhere, the sessions are pictures. */
 class DemoSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -100,6 +103,15 @@ class DemoSocket {
         this.push({ type: "session:update", session: { ...s } });
         return;
       }
+      case "folder:create":
+      case "folder:update":
+      case "folder:move":
+      case "folder:delete":
+      case "folder:file": {
+        const next = applyFolder(world.state.folders ?? { folders: [], filed: {} }, m);
+        if (next) this.push({ type: "folders:update", folders: (world.state.folders = next) });
+        return;
+      }
       case "state:request":
         this.push({ type: "state", ...world.state });
         return;
@@ -131,6 +143,12 @@ function route(url: URL, method: string): Response {
     case "/api/events": return json(world.events.filter((e) => !q.get("session") || e.sessionId === q.get("session")).sort((a, b) => b.ts - a.ts));
     case "/api/prs": return json({ repos: world.prs });
     case "/api/session/files": return json(world.sessionFiles[q.get("sessionId") ?? ""] ?? { sessionId: q.get("sessionId"), repos: [] });
+    case "/api/session/writes": {
+      // What the session wrote, from the same changed files the Files pane shows.
+      const id = q.get("sessionId") ?? "";
+      const files = (world.sessionFiles[id]?.repos ?? []).flatMap((r) => r.files.filter((f) => f.mtime).map((f) => ({ path: `${r.path}/${f.path}`, at: f.mtime!, repo: r.path, rel: f.path })));
+      return json({ sessionId: id, promptAt: world.sessions.find((s) => s.id === id)?.lastInputAt, files: files.sort((a, b) => b.at - a.at) });
+    }
     case "/api/repo/files": return json(world.fileIndex[q.get("repo") ?? ""] ?? []);
     case "/api/repo/changes": return json([]);
     case "/api/repo/log": return json({ commits: world.logs[q.get("repoPath") ?? ""] ?? [] });

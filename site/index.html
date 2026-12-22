@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Henry: one window for all your Claude Code sessions</title>
+  <meta name="description" content="Henry runs your Claude Code sessions on your own machine and shows which one is stuck, which one needs you, and what each one changed. macOS, Windows and Linux.">
+  <meta property="og:title" content="Henry: one window for all your Claude Code sessions">
+  <meta property="og:description" content="See which session is stuck, which one needs you, and what each one changed, across every repo and machine.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://apexearth.github.io/henry/img/overview.webp">
+  <link rel="icon" type="image/svg+xml" href="henry.svg">
+  <link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+  <canvas id="life" aria-hidden="true"></canvas>
+  <header class="hero">
+    <nav class="wrap">
+      <a class="brand" href="./"><img src="henry.svg" alt="" width="36" height="36">Henry</a>
+      <span class="links">
+        <a class="hide-narrow" href="#features">Features</a>
+        <a class="hide-narrow" href="#privacy">Privacy</a>
+        <a class="gh" href="https://github.com/apexearth/henry"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub<span class="stars"><!--stars--></span></a>
+      </span>
+    </nav>
+    <div class="wrap pitch">
+      <div>
+        <h1>One window for all your Claude Code sessions</h1>
+        <p class="meta">Free · macOS · Windows · Linux · no account</p>
+      </div>
+      <a class="button" href="#setup">Set it up <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="wrap stage">
+      <p class="live-chip"><span class="dot"></span>Live demo with made-up sessions. Click around and make folders. <a href="demo/">Full screen ↗</a></p>
+      <div class="frame" id="frame">
+        <picture>
+          <source media="(max-width: 899px)" srcset="img/phone-rail.webp">
+          <img src="img/overview.webp" width="3200" height="2000" alt="Henry: sessions in folders on the left, a Claude Code session working in the middle, and the files of its repo on the right">
+        </picture>
+        <a class="frame-cta" href="demo/">Try it live</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="wrap intro">
+      <h2>What it is</h2>
+      <div>
+        <p>With three or four agents going at once, you lose track of who is waiting on a permission prompt and who just edited the wrong repo. Henry is where you keep them all.</p>
+        <p>It isn't an editor, and it doesn't replace Claude Code. Each session is the real Claude Code in a real terminal, so everything you already do there still works. Keep your editor open beside it.</p>
+      </div>
+    </section>
+
+    <section class="wrap feature" id="features">
+      <div>
+        <p class="eyebrow">Folders</p>
+        <h2>Keep them in folders</h2>
+        <p>Make a folder for each project or errand, put folders inside folders, and drag sessions where they belong. Give a folder a directory and its + starts Claude right there.</p>
+        <p>Your folders are the same on every machine you pair, so a session running on your laptop sits in the same folder as the rest of its work.</p>
+      </div>
+      <figure class="crop" style="--x:0;--y:0;--w:1000;--h:720"><img loading="lazy" src="img/overview.webp" alt="The session list in folders: atlas with a web folder inside it, ops, and docs, which holds a session running on a laptop"></figure>
+    </section>
+
+    <section class="wrap feature flip">
+      <div>
+        <p class="eyebrow">Attention</p>
+        <h2>See who needs you</h2>
+        <p>Every session is a row, coloured by what it is doing: working, waiting, or blocked on a permission prompt. A session can also call you by name when something can't wait.</p>
+      </div>
+      <figure class="crop" style="--x:570;--y:1560;--w:1400;--h:430"><img loading="lazy" src="img/needs.webp" alt="Claude Code asking permission to run a command, the prompt that turns its row amber and counts as 1 needs you"></figure>
+    </section>
+
+    <section class="wrap feature">
+      <div>
+        <p class="eyebrow">Diffs</p>
+        <h2>See what each one changed</h2>
+        <p>Open the diff of everything a session did to a repo since it started. Henry keeps track per session, even when one session works across several repos or two share one.</p>
+      </div>
+      <figure class="crop" style="--x:110;--y:140;--w:1280;--h:550"><img loading="lazy" src="img/diff.webp" alt="A diff of the files one session changed, compared with the commit it started from"></figure>
+    </section>
+
+    <section class="wrap feature flip">
+      <div>
+        <p class="eyebrow">Flags</p>
+        <h2>Catch the risky ones</h2>
+        <p>Force pushes, <code>rm -rf</code>, commits straight to <code>main</code> and writes to the wrong repo get flagged, with the command that did it. Henry flags and never blocks.</p>
+      </div>
+      <figure class="crop narrow" style="--x:2356;--y:40;--w:844;--h:820"><img loading="lazy" src="img/flags.webp" alt="A flag marked alarm for a git commit made on a protected branch, showing the reason and the command"></figure>
+    </section>
+
+    <section class="wrap feature">
+      <div>
+        <p class="eyebrow">Machines</p>
+        <h2>Use every machine you own</h2>
+        <p>Pair your computers over Tailscale and one window drives them all. Scan a QR code and the same sessions are on your phone, where you can answer them.</p>
+        <p>Sessions can message each other too, even from one machine to another.</p>
+      </div>
+      <div class="duo">
+        <figure class="crop" style="--x:2330;--y:0;--w:870;--h:700"><img loading="lazy" src="img/remotes.webp" alt="The remotes menu: this machine, a paired laptop that is connected, and a pairing code to let another machine join"></figure>
+        <figure class="crop" style="--iw:780;--x:0;--y:0;--w:780;--h:1000"><img loading="lazy" src="img/phone-rail.webp" alt="Henry on a phone: the same folders and sessions, including the one running on the laptop"></figure>
+      </div>
+    </section>
+
+    <section class="wrap feature flip">
+      <div>
+        <p class="eyebrow">Backdrop</p>
+        <h2>Watch the context fill up</h2>
+        <p>The picture behind the window is drawn from the session in view and gets busier as its context window fills. The one behind this page is Life, the default. This one weaves a thread for each prompt and a knot for each edit.</p>
+      </div>
+      <figure class="crop" style="--x:1700;--y:150;--w:1500;--h:1050"><img loading="lazy" src="img/backdrop-loom.webp" alt="Glowing threads and knots woven behind a Claude Code session and its files"></figure>
+    </section>
+
+    <section class="wrap setup" id="setup">
+      <p class="eyebrow">Install</p>
+      <h2>Let Claude set it up</h2>
+      <p>Paste this into Claude Code:</p>
+      <div class="paste">
+        <code id="prompt">Set up Henry on this machine from https://github.com/apexearth/henry. Read INSTALL.md there and follow it.</code>
+        <button type="button" id="copy"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"/></svg><span>Copy</span></button>
+      </div>
+      <p>Or follow <a href="https://github.com/apexearth/henry/blob/main/INSTALL.md">the same steps yourself</a>.</p>
+      <ul class="needs">
+        <li>macOS</li><li>Windows</li><li>Linux</li><li>needs <code>git</code> and Claude Code</li>
+      </ul>
+    </section>
+
+    <section class="wrap intro" id="privacy">
+      <h2>What leaves your machine</h2>
+      <div>
+        <p>Henry has no account and no server of its own. Your sessions, history and settings stay on your computer.</p>
+        <p>It goes online for open pull requests, through GitHub's <code>gh</code> tool, for answers you ask Henry itself for, and to reach the machines and phones you pair. Claude Code talks to Anthropic as it always does.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-top">
+        <a class="brand" href="./"><img src="henry.svg" alt="" width="28" height="28">Henry</a>
+        <span class="foot-links">
+          <a href="https://github.com/apexearth/henry">GitHub</a>
+          <a href="https://github.com/apexearth/henry/blob/main/INSTALL.md">Install guide</a>
+          <a href="https://github.com/apexearth/henry/tree/main/changelog">Changelog</a>
+          <a href="https://github.com/apexearth/henry/blob/main/LICENSE.md">License</a>
+        </span>
+      </div>
+      <p class="fine">Licensed under FSL-1.1-ALv2: free to use, change and share, at work too, but not to sell or compete with. Each release becomes Apache 2.0 after two years.</p>
+      <p class="fine">Henry is an independent project, not made or endorsed by Anthropic. Claude is a trademark of Anthropic.</p>
+    </div>
+  </footer>
+
+  <script src="life.js"></script>
+  <script src="frame.js"></script>
+  <script>
+    // Copy the setup prompt.
+    const button = document.getElementById("copy");
+    const label = button.querySelector("span");
+    button.addEventListener("click", async () => {
+      const prompt = document.getElementById("prompt");
+      try {
+        await navigator.clipboard.writeText(prompt.textContent);
+        label.textContent = "Copied ✓";
+        button.classList.add("done");
+      } catch {
+        getSelection().selectAllChildren(prompt);
+        label.textContent = "Selected";
+      }
+      setTimeout(() => ((label.textContent = "Copy"), button.classList.remove("done")), 2000);
+    });
+    // Pictures fade in once loaded; sections rise into view once, as they are reached.
+    for (const img of document.querySelectorAll(".crop img")) {
+      if (img.complete) img.classList.add("loaded");
+      else img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+    }
+    const io = new IntersectionObserver((seen) => {
+      for (const e of seen) if (e.isIntersecting) (e.target.classList.add("seen"), io.unobserve(e.target));
+    }, { rootMargin: "0px 0px -10% 0px" });
+    for (const s of document.querySelectorAll("main > section")) io.observe(s);
+  </script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Push a tag like v0.1.0: every platform builds and smoke-tests its own package, then a draft
+# release is made with all of them. Nobody sees it until you press publish. Run by hand, it
+# builds the packages and stops there.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        # The oldest Ubuntu here sets the oldest glibc the Linux packages run on.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.2 }
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun scripts/package.ts ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0-dev' }}
+      - run: bun run smoke
+        env:
+          HENRY_PACKAGE: ${{ github.workspace }}/dist/henry
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: |
+            dist/henry-*.tar.gz
+            dist/henry-*.zip
+          compression-level: 0
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: sha256sum henry-* > SHA256SUMS
+        working-directory: out
+      - run: gh release create "$GITHUB_REF_NAME" out/* --draft --generate-notes --title "Henry $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

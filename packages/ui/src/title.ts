@@ -14,7 +14,7 @@ export function useAskTitle(): void {
   useEffect(() => void badgeIcon(unseen), [unseen]);
 }
 
-const ICON = "/henry.svg";
+const ICON = `${import.meta.env.BASE_URL}henry.svg`;
 let plain: HTMLImageElement | null = null;
 
 /** The favicon with the unseen count on it, drawn over the plain icon; none restores it. */

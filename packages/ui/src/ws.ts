@@ -124,9 +124,9 @@ function readHideInactive(): boolean {
 function readGroupBy(): GroupBy {
   try {
     const v = localStorage.getItem("henry.groupBy");
-    return v === "folder" || v === "cwd" || v === "repos" || v === "attention" || v === "topic" ? v : "none";
+    return v === "none" || v === "cwd" || v === "repos" || v === "attention" || v === "topic" ? v : "folder";
   } catch {
-    return "none";
+    return "folder";
   }
 }
 

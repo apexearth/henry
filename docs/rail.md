@@ -19,8 +19,8 @@ One line per session on the left: titles, order, grouping, hiding.
   active Claude tab (sessions.md), as does the row's right-click menu; a fork shows ⑂ before
   its title, and since it starts with its parent's title it sorts right after it. `⌘\`` (`⌃\`` in a browser tab, which never sees macOS's window-cycling
   chord) opens a terminal in the active tab's cwd on its machine, whatever kind that tab is.
-- **Grouping is a rail-footer choice, persisted per browser.** Off by default; "by folder"
-  is the tree you keep yourself ([folders.md](folders.md)), "by directory" buckets sessions on `cwd`, "by repo" on the repos the git watcher has seen the session
+- **Grouping is a rail-footer choice, persisted per browser.** "By folder",
+  the tree you keep yourself ([folders.md](folders.md)), is the default; "by directory" buckets sessions on `cwd`, "by repo" on the repos the git watcher has seen the session
   touch, so a session working across two repos is listed under both (one that has touched
   none falls into a last "no repo" bucket), and "by topic" on the topic you put it in, each
   topic's coordinator first and "no topic" last ([topics.md](topics.md)). Machines are split before any of that but folders: this
@@ -29,8 +29,9 @@ One line per session on the left: titles, order, grouping, hiding.
   local). Under "by topic" a session in a topic counts as its topic's machine's, so a topic's
   members on other machines are listed with it, tagged with where they run. Groups are alphabetical by name ("no repo" and "no topic" last); order within a group, and the keyboard
   order, stay the running-then-exited rail order. The active *row* is the one you picked (session
-  plus group): it alone gets the full highlight (the accent bar and an accent-tinted background, so it never reads as
-  a hovered row), the same session's rows under other repos
+  plus group): it alone gets the full highlight (a wider accent bar, a strongly accent-tinted background and a
+  bold title, so it never reads as a hovered row and outshouts every folder band; other rows'
+  coloured repo labels step back), the same session's rows under other repos
   get a half-strength bar, and `⌘↑/↓` step from the picked row, not its first echo.
   A repo name is coloured by a hash of the name wherever it appears (group headers, row
   sub-labels, the Files tool, the new-session picker), so one repo is one

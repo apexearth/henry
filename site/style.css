@@ -1,0 +1,159 @@
+/* The colours are the ones in henry.svg: his flannel, his beard, and the dark behind him. */
+:root {
+  --ink: #161a21;
+  --deep: #0f1217;
+  --flannel: #d97757;
+  --flannel-hi: #e58a6b;
+  --beard: #d8dde5;
+  --text: #b9c0cb;
+  --dim: #8a93a0;
+  --line: #2b313c;
+  --go: #3fb950;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; background: var(--ink); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  margin: 0;
+  color: var(--text);
+  font: 1.125rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+img { display: block; max-width: 100%; height: auto; }
+a { color: var(--flannel); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--beard); outline-offset: 3px; }
+code { font-family: var(--mono); font-size: .9em; color: var(--beard); }
+p { margin: 0 0 1em; }
+h1, h2 { color: var(--beard); line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; margin: 0; }
+h2 { font-size: clamp(1.6rem, 3vw, 2.1rem); font-weight: 700; margin-bottom: .6em; }
+.wrap { width: min(1120px, 100% - 2.5rem); margin-inline: auto; }
+.eyebrow { font: 500 .8rem/1 var(--mono); color: var(--flannel); letter-spacing: .08em; text-transform: uppercase; margin: 0 0 1rem; }
+
+/* The page's backdrop (life.js): fixed behind everything, showing through every section. */
+#life { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+
+/* The hero is as wide as the demo in it, so logo, heading, button and window share two edges. */
+.hero .wrap { width: min(1360px, 100% - 2.5rem); }
+@media (min-width: 2000px) { .hero .wrap { width: 1600px; } }
+
+/* The flannel is only a hint: faint checks of it over the dark, fainter behind the nav and fading
+   out behind the demo, with one thin stripe of the real colour along the top. */
+.hero { position: relative; isolation: isolate; border-top: 3px solid var(--flannel); }
+.hero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  --check: rgb(217 119 87 / .07);
+  background:
+    repeating-linear-gradient(90deg, var(--check) 0 14px, transparent 14px 88px),
+    repeating-linear-gradient(var(--check) 0 14px, transparent 14px 88px),
+    rgb(22 26 33 / .7);
+  -webkit-mask-image: linear-gradient(rgb(0 0 0 / .45) 0, #000 9rem, #000 35%, transparent 80%);
+  mask-image: linear-gradient(rgb(0 0 0 / .45) 0, #000 9rem, #000 35%, transparent 80%);
+}
+
+.hero nav { display: flex; justify-content: space-between; align-items: center; padding-block: .9rem; }
+.brand { display: flex; align-items: center; gap: .6rem; font-size: 1.25rem; font-weight: 700; color: var(--beard); text-decoration: none; }
+.links { display: flex; align-items: center; gap: 1.75rem; }
+.links a { color: var(--text); font-size: .95rem; font-weight: 500; text-decoration: none; transition: color .15s; }
+.links a:hover { color: var(--beard); }
+.gh { display: inline-flex; align-items: center; gap: .5em; border: 1px solid var(--line); border-radius: 999px; padding: .35em .85em; background: rgb(15 18 23 / .6); transition: border-color .15s, color .15s; }
+.gh:hover { border-color: #3d4452; }
+.stars { color: var(--dim); font-family: var(--mono); font-size: .85em; }
+.stars:empty { display: none; }
+
+.pitch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.25rem 3rem; padding-block: clamp(1rem, 2.5vw, 2.25rem) clamp(1rem, 2vw, 1.5rem); }
+.pitch h1 { color: #f3ede6; font-size: clamp(2.2rem, 4.2vw, 3.6rem); font-weight: 700; letter-spacing: -.028em; line-height: 1.04; max-width: 20ch; }
+@media (min-width: 1600px) { .pitch h1 { max-width: none; } }
+.meta { font: 500 .85rem/1.5 var(--mono); color: var(--dim); margin: .7rem 0 0; letter-spacing: .02em; }
+
+.button { display: inline-flex; align-items: center; gap: .45em; flex: none; background: var(--flannel); color: #1a1010; padding: .7em 1.2em; border-radius: 8px; font-size: 1rem; font-weight: 650; text-decoration: none;
+  box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 6px 20px -6px rgb(217 119 87 / .55); transition: transform .15s, background .15s, box-shadow .15s; }
+.button:hover { background: var(--flannel-hi); transform: translateY(-1px); box-shadow: 0 1px 0 rgb(255 255 255 / .3) inset, 0 10px 26px -8px rgb(217 119 87 / .7); }
+.button span { transition: translate .15s; }
+.button:hover span { translate: 2px 0; }
+
+/* The screenshot, then frame.js lays the live demo over it once the page has loaded. */
+.stage { padding-bottom: clamp(2rem, 5vw, 4rem); }
+.live-chip { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; font: 500 .82rem/1.4 var(--mono); color: var(--dim); margin: 0 0 .6rem; }
+.live-chip a { color: var(--beard); text-decoration: none; margin-left: auto; }
+.live-chip a:hover { color: var(--flannel-hi); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--go); flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .dot { animation: pulse 2.4s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(63 185 80 / .55); } 70%, 100% { box-shadow: 0 0 0 7px rgb(63 185 80 / 0); } }
+}
+.frame { position: relative; border-radius: 12px; overflow: hidden; background: var(--deep);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .09), 0 40px 100px -30px rgb(0 0 0 / .75), 0 0 160px -60px rgb(217 119 87 / .35); }
+.frame img { width: 100%; }
+.frame iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity .6s; }
+.frame.live iframe { opacity: 1; }
+.frame.live picture, .frame.live .frame-cta { visibility: hidden; }
+.frame-cta { position: absolute; left: 50%; bottom: 1.25rem; translate: -50% 0; background: var(--flannel); color: #1a1010; font-weight: 700; font-size: 1.05rem; padding: .75em 1.4em; border-radius: 999px; text-decoration: none; box-shadow: 0 8px 30px rgb(0 0 0 / .55); white-space: nowrap; }
+.frame-cta:hover { background: var(--flannel-hi); }
+/* Where the demo is on its way, the button would only flash and vanish. */
+.frame.will-live .frame-cta { display: none; }
+
+/* Body sections. */
+.intro, .feature { display: grid; grid-template-columns: 4fr 7fr; gap: 1.5rem clamp(2rem, 6vw, 5rem); padding-block: clamp(2.5rem, 5vw, 4rem); }
+.intro { padding-block: clamp(3rem, 6vw, 5rem); }
+.feature { align-items: center; }
+.feature.flip { grid-template-columns: 7fr 4fr; }
+.feature.flip > :last-child { order: -1; }
+.feature p:last-child, .intro p:last-child { margin-bottom: 0; }
+
+/* A window onto part of a screenshot (3200 wide unless --iw says): --x --y --w --h are its pixels. */
+.crop { margin: 0; position: relative; overflow: hidden; aspect-ratio: var(--w) / var(--h); border-radius: 10px; background: var(--deep);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 20px 50px -20px rgb(0 0 0 / .6); transition: transform .25s, box-shadow .25s; }
+.crop img { position: absolute; max-width: none; width: calc(var(--iw, 3200) / var(--w) * 100%); left: calc(var(--x) / var(--w) * -100%); top: calc(var(--y) / var(--h) * -100%); }
+.crop:hover { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 28px 60px -20px rgb(0 0 0 / .7); }
+/* A tall panel at the zoom of the others, not stretched to the column. */
+.crop.narrow { width: min(100%, 540px); justify-self: center; }
+/* Two pictures side by side at the same height: columns in the ratio of their widths to heights. */
+.duo { display: grid; grid-template-columns: 1.243fr .78fr; gap: 1rem; align-items: start; }
+
+.setup { padding-block: clamp(3.5rem, 7vw, 5.5rem) 1rem; }
+.paste { display: flex; gap: 1rem; align-items: center; background: var(--deep); border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem 1.25rem; margin: 0 0 1.25rem; box-shadow: 0 20px 50px -25px rgb(0 0 0 / .7); }
+.paste code { flex: 1; font-size: .95rem; text-wrap: pretty; overflow-wrap: anywhere; }
+.paste code::before { content: "> "; color: var(--flannel); }
+.paste button { display: inline-flex; align-items: center; justify-content: center; gap: .45em; font: 600 .95rem system-ui, sans-serif; min-width: 7.5em; padding: .6em 1em; border: 0; border-radius: 6px; background: var(--flannel); color: #1a1010; cursor: pointer; transition: background .15s; }
+.paste button:hover { background: var(--flannel-hi); }
+.paste button.done { background: var(--go); }
+.paste button.done svg { display: none; }
+.needs { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 0; }
+.needs li { font: 500 .82rem/1 var(--mono); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: .5em .85em; background: rgb(15 18 23 / .6); }
+.needs li:last-child { border-color: transparent; background: none; color: var(--dim); }
+
+footer { background: rgb(15 18 23 / .92); border-top: 1px solid var(--line); padding-block: 2.5rem; margin-top: clamp(2rem, 5vw, 4rem); }
+.foot-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem 2rem; margin-bottom: 1.5rem; }
+footer .brand { font-size: 1rem; }
+.foot-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
+.foot-links a { color: var(--text); font-size: .95rem; text-decoration: none; }
+.foot-links a:hover { color: var(--beard); }
+.fine { font-size: .8rem; color: #6b7380; max-width: 70ch; margin: .3rem 0; }
+
+/* Motion: pictures fade in when they arrive, sections rise once as they are reached. Only with
+   script (so nothing is left hidden without it) and only for people who haven't asked for less. */
+@media (prefers-reduced-motion: no-preference) {
+  .js .crop img { opacity: 0; transition: opacity .5s; }
+  .js .crop img.loaded { opacity: 1; }
+  .js main > section { opacity: 0; translate: 0 14px; transition: opacity .7s ease-out, translate .7s ease-out; }
+  .js main > section.seen { opacity: 1; translate: 0 0; }
+}
+
+@media (max-width: 899px) {
+  /* The phone picture: the top of a phone screen, not a shrunken desktop. */
+  .frame { max-width: 420px; margin-inline: auto; }
+  .frame img { aspect-ratio: 390 / 600; object-fit: cover; object-position: top; }
+  .live-chip { display: none; }
+}
+@media (max-width: 760px) {
+  .intro, .feature, .feature.flip { grid-template-columns: minmax(0, 1fr); }
+  .feature.flip > :last-child { order: 0; }
+  .paste { flex-direction: column; align-items: stretch; }
+  .paste code { font-size: .8rem; }
+  .hide-narrow { display: none; }
+  .meta { font-size: .74rem; }
+  .pitch { padding-top: 1.5rem; }
+}

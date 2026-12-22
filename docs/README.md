@@ -26,4 +26,5 @@ A changed decision edits the sentence that is now wrong; nothing here is a histo
 - [hours.md](hours.md) — your time in Henry, in whole minutes
 - [cost.md](cost.md) — ceilings on every recurring cost
 - [config.md](config.md) — `~/.henry/config.json`, first run, settings, retention, memory debug
+- [release.md](release.md) — the packages, the GitHub workflows, `INSTALL.md` and the website
 - [repo-layout.md](repo-layout.md) — what each file in the repo is for

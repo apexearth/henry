@@ -2,15 +2,17 @@
 
 <img src="packages/ui/public/henry.svg" alt="" width="72" align="right">
 
-Henry is a local dashboard for running several Claude Code sessions at once. It hosts the
-sessions, reads the hooks Claude Code already fires, watches your repos, and puts the lot
-on one screen.
+One window for all your Claude Code sessions. Henry runs them on your own machine, reads the
+hooks Claude Code already fires, watches your repos, and shows you which session is stuck,
+which one needs you, and what each one changed. It is not an editor: keep yours open beside it.
 
 Three or four agents in parallel is where you lose track of which one is stuck, which one
 is waiting on you, and what the others changed. That is the whole problem it solves.
 
 - Every agent's status in one view: working, blocked on a permission prompt, waiting on
   you, idle.
+- Folders you make yourself, nested as deep as you like, to keep sessions by project or by
+  errand. The rail opens on them, and they are the same on every paired machine.
 - Which repos each session touched and what it changed there, attributed per session, not
   per repo.
 - Flags on force pushes, `rm -rf`, commits on a protected branch, writes into the wrong
@@ -24,8 +26,8 @@ is waiting on you, and what the others changed. That is the whole problem it sol
 - ⌘K by filename, ⌘F to browse or `git grep` every repo, files open over the terminal;
   `edit` on a peek, or right-click → new file, when a spec is quicker typed than dictated.
 - 7d subscription usage, plus tokens, cost and context per session.
-- A backdrop behind each terminal that gets busier as that session's context window fills,
-  so a session close to its limit looks it.
+- A backdrop behind the window that gets busier as the session's context window fills, so a
+  session close to its limit looks it.
 - Sessions survive daemon restarts, closed windows and crashed browsers.
 
 Skip it if you run one session at a time in one repo, or if tmux already does the job.
@@ -98,7 +100,13 @@ tab Chrome keeps ⌘N and ⌘digit, so those are Ctrl there.
 
 ## Install
 
-There is no installer and no published package. Clone it and run from source.
+Paste this into Claude Code:
+
+> Set up Henry on this machine from https://github.com/apexearth/henry. Read INSTALL.md there
+> and follow it.
+
+Or follow [INSTALL.md](INSTALL.md) yourself: it covers the downloads, updating and removing. To
+run from source:
 
 ```sh
 bun install
@@ -254,7 +262,8 @@ stay off yours.
 
 ## Requirements
 
-bun ≥ 1.4.2, node ≥ 22.6 on PATH, `claude`, git. Optional: `gh` for PR counts, a Rust
+`claude` and git. From source, also bun ≥ 1.4.2 and node ≥ 22.6 on PATH; the downloads carry
+their own. Optional: `gh` for PR counts, a Rust
 toolchain for the native window, Tailscale for pairing and for the phone, whisper.cpp for
 voice.
 
@@ -262,7 +271,8 @@ Bun 1.2.x on Windows kept about a kilobyte of native memory for every hook and s
 request the daemon answered, which at Henry's request rate was gigabytes a day; 1.4.2 does
 not. The daemon says so at start when it is running on less (`bun upgrade` fixes it).
 
-macOS and Windows, no WSL. On Windows a plain terminal is PowerShell, hooks run under node
+macOS, Windows (no WSL) and Linux. Linux is the newest and least used: it has no built-in voice,
+so spoken answers need `voice.tts`. On Windows a plain terminal is PowerShell, hooks run under node
 instead of curl, and the shortcuts shift to Ctrl and Alt.
 
 ## Shape
@@ -275,3 +285,9 @@ instead of curl, and the shortcuts shift to Ctrl and Alt.
 
 `docs/` explains everything this file leaves out, one area per file; `PLAN.md` is what is
 still ahead, and `changelog/` is what shipped, by day.
+
+## License
+
+[FSL-1.1-ALv2](LICENSE.md). Use it, change it and share it, at work too. What you may not do is
+sell it, or offer a product or service built from it that competes with it. Each release
+becomes Apache 2.0 two years after it comes out.

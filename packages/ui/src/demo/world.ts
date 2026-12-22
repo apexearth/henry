@@ -11,6 +11,7 @@ import {
   type ChangedFile,
   type FederationStatus,
   type Flag,
+  type FolderTree,
   type HenryConfig,
   type HenryEvent,
   type History,
@@ -186,8 +187,24 @@ export const peers: PeerStatus[] = [
   { name: PEER, fingerprint: "9f3a 1c77 04be d2e8 5a61 c0f9 7b23 e4d1", url: "ws://100.101.7.42:14712/fed", link: "connected", inbound: true, enabled: true, pairedAt: ago(12 * DAY), lastSeenAt: ago(5_000), sessions: 1 },
 ];
 
+// How the rail opens: your folders, one inside another, a session of the laptop filed like any other.
+const folders: FolderTree = {
+  folders: [
+    { id: "fa", name: "atlas", cwd: ATLAS },
+    { id: "fw", name: "web", parentId: "fa", cwd: WEB },
+    { id: "fo", name: "ops", cwd: INFRA },
+    { id: "fd", name: "docs", cwd: DOCS, peer: PEER },
+  ],
+  filed: {
+    d1: { folderId: "fa", pos: 0 }, d4: { folderId: "fa", pos: 1 },
+    d2: { folderId: "fw", pos: 0 }, d5: { folderId: "fw", pos: 1 },
+    d3: { folderId: "fo", pos: 0 }, d6: { folderId: "fd", pos: 0 },
+  },
+};
+
 export const state: StateSnapshot = {
   sessions, repos, flags, attention, usage, config, firstRun: false, host: HOST, peers,
+  folders,
 };
 
 // ---- REST answers ----

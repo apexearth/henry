@@ -107,5 +107,10 @@ henry/
       src/GitTree.tsx          # repo modals: shell, commit graph (tree), one commit + patch
       src/demo/                # `?demo`: WebSocket + fetch swapped for a scripted daemon (world.ts, screens.ts)
   scripts/screenshots.ts       # docs/screenshots from ?demo, via the installed Chrome
-  docs/screenshots/            # what the README shows (the only non-doc thing in docs/)
+  scripts/package.ts           # the release archive for the machine it runs on
+  scripts/site.ts              # site/dist: the website, with the UI's demo under demo/
+  site/                        # the website's page and styles
+  INSTALL.md                   # setting Henry up, for a person or their agent
+  .github/workflows/           # ci, release (a tag makes a draft), site (by hand)
+  docs/screenshots/            # what the README and the website show (the only non-doc thing in docs/)
 ```

@@ -1,5 +1,6 @@
 // Smoke test: boots a daemon on a scratch port/home, creates a shell session over WS,
 // sends input, checks the echo, kills the session. Run: bun run smoke
+// HENRY_PACKAGE=<unpacked release> drives that package instead of this checkout.
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +12,22 @@ const PORT = 47110 + Math.floor(Math.random() * 100);
 const home = mkdtempSync(join(tmpdir(), "henry-smoke-"));
 const daemonDir = join(import.meta.dir, "..");
 
-const daemon = Bun.spawn(["bun", "src/index.ts", "start"], {
-  cwd: daemonDir,
-  env: { ...process.env, HENRY_NO_PUBLIC_LISTENERS: "1", HENRY_HOME: home, HENRY_PORT: String(PORT) },
+const pkg = process.env.HENRY_PACKAGE;
+// Windows skips the package's .cmd launcher: killing cmd.exe would leave the daemon behind it.
+const argv = !pkg
+  ? ["bun", "src/index.ts", "start"]
+  : process.platform === "win32"
+    ? [join(pkg, "runtime", "bun.exe"), join(pkg, "packages", "daemon", "src", "index.ts"), "start"]
+    : [join(pkg, "bin", "henry"), "start"];
+const daemon = Bun.spawn(argv, {
+  cwd: pkg ? home : daemonDir,
+  env: {
+    ...process.env,
+    HENRY_NO_PUBLIC_LISTENERS: "1",
+    HENRY_HOME: home,
+    HENRY_PORT: String(PORT),
+    ...(pkg && process.platform === "win32" ? { HENRY_NODE: join(pkg, "runtime", "node.exe") } : {}),
+  },
   stdout: "inherit",
   stderr: "inherit",
 });

@@ -202,7 +202,8 @@ export class SessiondClient extends EventEmitter<SessiondClientEvents> {
 
   /** Spawn `node main.ts --daemon` (it double-forks and the launcher exits at once) and wait for a fresh sessiond.json. */
   private async startAndDial(): Promise<Awaited<ReturnType<typeof dial>>> {
-    const node = Bun.which("node");
+    // A release package names the Node it carries, so an old one on PATH does not matter.
+    const node = process.env.HENRY_NODE || Bun.which("node");
     if (!node) throw new Error("node is required on PATH to run henry-sessiond (see README)");
     const stale = readSessiondInfo(this.henryDir);
     this.log(`starting ${sessiondMain}${stale ? ` (replacing stale sessiond.json pid ${stale.pid})` : ""}`);

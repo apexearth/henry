@@ -188,6 +188,19 @@ async function stage(prep?: () => Promise<void>) {
   await sleep(900);
 }
 
+/** The phone layout at an iPhone's size, touch and all. */
+async function phone(name: string, prep?: () => Promise<void>) {
+  await fresh();
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.goto(DEMO_URL, { waitUntil: "networkidle0" });
+  await sleep(2000);
+  if (prep) await prep();
+  await sleep(900);
+  const file = path.join(out, `${name}.webp`);
+  await page.screenshot({ path: file, type: "webp", quality: 82 });
+  console.log("wrote", path.relative(root, file));
+}
+
 const want = (s: string) => !scenes.length || scenes.includes(s);
 mkdirSync(out, { recursive: true });
 
@@ -213,15 +226,23 @@ try {
   // The backdrops. Life on the session whose window is fullest, so the board is busy and amber.
   if (want("backdrop-life")) await shot("backdrop-life", async () => {
     await railPick("terraform");
-    await theme({ scene: "life", sky: "bold" });
+    await theme({ scene: "life" });
     await sleep(3000);
   });
-  // The loom on the rate limiter's three turns, glowing, then the same cloth drifting.
+  // The loom on the rate limiter's three turns, softly glowing, then the same cloth drifting.
   const loom = async () => {
-    await theme({ scene: "loom", sky: "bold", glow: "neon" });
+    await theme({ scene: "loom", glow: "soft" });
     await sleep(3000);
   };
   if (want("backdrop-loom")) await shot("backdrop-loom", loom);
+  // The machines this one is paired with, as the remotes menu lists them.
+  if (want("remotes")) await shot("remotes", async () => {
+    await page.evaluate(() => document.querySelector<HTMLElement>(".remotes-btn")?.click());
+    await page.mouse.move(W / 2, H - 60);
+  });
+  // Henry on a phone: the session in view, and the session list opened over it.
+  if (want("phone")) await phone("phone");
+  if (want("phone-rail")) await phone("phone-rail", () => page.evaluate(() => document.querySelector<HTMLElement>(".m-icon[aria-label=sessions]")?.click()));
   if (want("backdrop-loom-motion")) await clip("backdrop-loom", 5, loom);
 } finally {
   await shutdown();

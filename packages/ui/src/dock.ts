@@ -195,9 +195,10 @@ export function buildDefaultLayout() {
     if (STACKED.includes(t.id)) continue;
     api.addPanel({ id: t.id, component: t.id, title: t.title, position: { referencePanel: "files", direction: "within" }, inactive: true });
   }
-  addStacked("changes", "files");
-  // The centre group exists even with no sessions, so the rail and tools keep their widths.
+  // The centre group exists even with no sessions, so the rail and tools keep their widths. It goes
+  // in before Changes: added after, it splits the row above Changes and Changes spans both.
   styleTerminalGroup(api.addGroup({ id: "center", referencePanel: "files", direction: "left" }));
+  addStacked("changes", "files");
   for (const s of getState().sessions) ensureSessionPanel(s);
   api.getPanel("files")?.api.setActive();
   applyDefaultSizes();
@@ -367,7 +368,7 @@ export function popoutPeek(path: string) {
   if (!api || !p || p.api.location.type === "popout") return;
   let unTheme = () => {};
   void api.addPopoutGroup(p, {
-    popoutUrl: "/popout.html",
+    popoutUrl: `${import.meta.env.BASE_URL}popout.html`,
     onDidOpen: ({ window: w }) => w.addEventListener("load", () => (unTheme = themeDocument(w.document)), { once: true }),
     onWillClose: () => {
       unTheme();

@@ -65,7 +65,8 @@ function q(p: string): string {
   return /[\s'"$`\\]/.test(p) ? `'${p.replace(/'/g, `'\\''`)}'` : p;
 }
 
-const runner = isWindows ? "node " : "";
+// Bare `node` where there is one: PowerShell takes a quoted path as a string, not a command.
+const runner = !isWindows ? "" : !Bun.which("node") && process.env.HENRY_NODE ? `${q(process.env.HENRY_NODE)} ` : "node ";
 export const hookCommand = (event: string) => `${runner}${q(hookScript)} ${event}`;
 export const statusCommand = () => `${runner}${q(statusScript)}`;
 

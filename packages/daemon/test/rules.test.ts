@@ -8,7 +8,8 @@ import { join } from "node:path";
 import type { HenryConfig, HenryEvent } from "@henry/shared";
 import { rmScratch, stopSessiond } from "./sessiond-helper";
 
-const scratch = mkdtempSync(join(tmpdir(), "henry-rules-"));
+// Not /tmp, which is Linux's tmpdir(): the rules ignore writes there, and "outside" would be in it.
+const scratch = mkdtempSync(join(process.platform === "linux" ? "/var/tmp" : tmpdir(), "henry-rules-"));
 process.env.HENRY_HOME = join(scratch, "home");
 process.env.HENRY_PORT = "0";
 
